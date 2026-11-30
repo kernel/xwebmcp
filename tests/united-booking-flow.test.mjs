@@ -73,6 +73,14 @@ test("united select_fare_option: Basic needs consent; departing Standard waits f
   assert.equal((await run("select_fare_option", results("DEPART ON: October 7", drawer), { fare_name: "Polaris" })).out.status, "fare_not_offered");
 });
 
+test("united select_fare_option: one-way revenue search (tqp=R&tt=1) goes straight to checkout", async () => {
+  const oneWayUrl = "https://www.united.com/en/us/fsr/choose-flights?f=DEN&t=SEA&d=2027-03-15&sc=7&px=2%2C0%2C0%2C0%2C0%2C0%2C0%2C0&taxng=1&newHP=True&clm=7&st=bestmatches&tqp=R&tt=1";
+  const r = await run("select_fare_option", results("DEPART ON: March 15", drawer), { fare_name: "Standard", result_index: 0 }, { url: oneWayUrl });
+  assert.equal(r.out.status, "selected");
+  assert.equal(r.out.next_page, "checkout");
+  assert.equal(r.scheduled.length, 1, "one-way selection schedules checkout navigation");
+});
+
 const cart = `<html><body><h2>Traveler 1: Jane Example</h2><div>Date of birth: 01/01/1990</div>
   <div class="cart"><h2>ROUNDTRIP (1 TRAVELER)</h2><div>Flight 1 of 2</div><div>Cincinnati CVG to Chicago ORD</div><div>Wednesday, October 7</div><div>5:30 am to 5:59 amNonstop</div><button>Show details</button><div>Duration: 1h 29m</div><div>Flight Number: UA 1379</div><div>Aircraft type: Boeing 737-800</div>
   <div>Flight 2 of 2</div><div>Chicago ORD to Cincinnati CVG</div><div>Thursday, October 8</div><div>6:55 am to 9:20 amNonstop</div><div>Flight Number: UA 1970</div>

@@ -1,5 +1,5 @@
 [{
-  kind: "page",
+  kind: "cdp",
   match: { url_patterns: ["https://united.com/*", "https://*.united.com/*"] },
   tool: {
     name: "continue_checkout",
@@ -42,7 +42,7 @@
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
   },
-  execute: async (input) => {
+  execute: async (input) => js(async (input) => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const visible = (e) => !!e && e.getClientRects().length > 0;
     const text = (e) => (e?.innerText || e?.textContent || "").replace(/\s+/g, " ").trim();
@@ -136,5 +136,5 @@
       payment: "Use list_payment_methods, then select_payment_method or select_saved_payment_method. Card details, billing address and \"Agree and purchase\" are for the user."
     }[now];
     return { status: "continued", from_step: step, step: now, total_due: now === "seat_map" ? null : after.total_due, next_step: hint };
-  }
+  }, { arg: input })
 }]

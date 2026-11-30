@@ -28,6 +28,7 @@ function run(name, html, input = {}, { url = CHECKOUT, onClick = () => {}, tools
   };
   const u = new URL(url);
   const context = { document, navigator: {}, URL, JSON, Number, Math, Date, Infinity, Event: class { constructor(type, o) { this.type = type; Object.assign(this, o); } },
+    js: (fn, opts) => fn(opts?.arg),
     location: { href: u.href, pathname: u.pathname, search: u.search }, setTimeout: (fn) => { setImmediate(fn); return 0; } };
   context.globalThis = context;
   const [tool] = runInNewContext(`(${load(name)})`, context);
@@ -215,4 +216,75 @@ test("united continue_checkout: refuses to continue while the save-to-profile bo
 test("united round-4 fixes: malformed seat filters and expected_current_last4 are input errors", async () => {
   assert.equal((await run("list_seat_map", "<html><body></body></html>", { seat_type: "Economy Plus" }, { url: "https://www.united.com/en/us/book-flight/seatmap/x" })).out.status, "error");
   assert.equal((await run("select_saved_payment_method", payment({ signedIn: true }), { last4: "4242", expected_current_last4: "12x4", expected_total_due: 542.8, confirm: true })).out.status, "error");
+});
+
+test("united single-segment seat map without flight tabs: list_seat_map and select_seat work at flight_index 0", async () => {
+  const url = "https://www.united.com/en/us/book-flight/seatmap/x?tqp=R";
+  const singleFlightSeatMap = `<html><body><h1>Select seats</h1><h2>Select seats for Denver to Seattle</h2>
+    <div id="seat-map-passenger-list">
+      <button aria-pressed="true"><span class="passenger__number">1</span><span class="seat-number" id="p1seat"></span></button>
+      <button aria-pressed="false"><span class="passenger__number">2</span><span class="seat-number" id="p2seat"></span></button>
+    </div>
+    <button data-seat-map-seat-number="10C" aria-pressed="false"><span data-test-id="seat-label">10C Economy Plus. Aisle. Extra legroom. $89.99 plus tax</span></button>
+    <button data-seat-map-seat-number="10D" aria-pressed="false"><span data-test-id="seat-label">10D Economy Plus. Aisle. Extra legroom. $89.99 plus tax</span></button>
+    <div id="seat-map-total-price">Subtotal (all seats): $0.00</div>
+    <button>Continue to checkout</button></body></html>`;
+  const listed = await run("list_seat_map", singleFlightSeatMap, {}, { url });
+  assert.equal(listed.out.status, "ok");
+  assert.deepEqual(listed.out.flights, [{ flight_index: 0, label: "Denver to Seattle", shown: true }]);
+  assert.equal(listed.out.shown_flight_index, 0);
+  assert.equal((await run("list_seat_map", singleFlightSeatMap, { flight_index: 0 }, { url })).out.status, "ok");
+  assert.equal((await run("list_seat_map", singleFlightSeatMap, { flight_index: 1 }, { url })).out.status, "no_such_flight");
+  const picked = await run("select_seat", singleFlightSeatMap, { flight_index: 0, seat: "10C", traveler_number: 1, expected_price: 89.99, confirm: true }, {
+    url,
+    onClick: (el, doc) => {
+      if (el.getAttribute("data-seat-map-seat-number") === "10C") {
+        doc.getElementById("p1seat").textContent = "10C";
+        doc.getElementById("seat-map-total-price").textContent = "Subtotal (all seats): $89.99";
+      }
+    }
+  });
+  assert.equal(picked.out.status, "selected");
+  assert.equal(picked.out.seat, "10C");
+  assert.equal(picked.out.seat_subtotal, 89.99);
+  assert.equal((await run("select_seat", singleFlightSeatMap, { flight_index: 1, seat: "10C", traveler_number: 1, expected_price: 89.99, confirm: true }, { url })).out.status, "no_such_flight");
+});
+
+test("united insurance with paid seats in cart: flight-only insured trip total stays current", async () => {
+  const withSeats = (total, premium, trip, choice, notice = "") => `<html><body>${header(true)}
+    <div><h2>ONEWAY (2 TRAVELERS)</h2><div>Price breakdown</div><div>Fare</div><div>$400.00</div><div>2 adults 18+</div><div>$200.00/person</div><div>Economy Plus®</div><div>$200.00</div><div>Taxes and fees</div><div>$75.00</div><div>Total due</div><div id="total">$${total}</div><div>Cart ID: 123456789</div></div>
+    <h2>United travel options</h2>${notice}
+    <div><input type="radio" name="WASCInsuranceOfferOption" id="ins1" value="q1"${choice === "accept" ? " checked" : ""}><label for="ins1">Yes, insure my trip for only $${premium}.</label></div>
+    <div><input type="radio" name="WASCInsuranceOfferOption" id="ins2" value="q1_Decline"${choice === "decline" ? " checked" : ""}><label for="ins2">No, I will travel without this insurance for my $${trip} trip.</label></div>
+    <button>Next step</button></body></html>`;
+  const listed = await run("list_travel_add_ons", withSeats("675.00", "32.00", "460.00"));
+  assert.deepEqual(listed.out.insurance_offer, { price: 32, choice: null, quote_current: true });
+  const declined = await run("set_trip_protection", withSeats("675.00", "32.00", "460.00"), { choice: "decline", confirm: true, expected_total_due: 675 });
+  assert.deepEqual([declined.out.status, declined.out.choice, declined.out.total_due], ["set", "decline", 675]);
+  const accepted = await run("set_trip_protection", withSeats("675.00", "32.00", "460.00"), { choice: "accept", confirm: true, expected_total_due: 675, expected_price: 32 }, {
+    onClick: (el, doc) => setTotal(doc, "$707.00")
+  });
+  assert.deepEqual([accepted.out.status, accepted.out.choice, accepted.out.total_due], ["set", "accept", 707]);
+  const requoteNotice = await run("list_travel_add_ons", withSeats("675.00", "32.00", "460.00", null, "<div>Update on Insurance Quote</div>"));
+  assert.equal(requoteNotice.out.insurance_offer.quote_current, false);
+  const staleExtra = await run("set_trip_protection", withSeats("740.00", "32.00", "460.00"), { choice: "decline", confirm: true, expected_total_due: 740 });
+  assert.equal(staleExtra.out.status, "stale_state");
+});
+
+test("united get_checkout_step: multi-traveler empty DOB attribution and save-to-profile guidance", async () => {
+  const url = "https://www.united.com/en/us/traveler/choose-travelers?cartId=X";
+  const twoTravelersEmpty = `<html><body>${header(true)}${panel("460.00")}
+    <section><h2>Traveler 1:</h2><input name="rtiTraveler.travelers[0].firstName" required value=""><fieldset><legend>Date of birth</legend><input aria-label="Day" value=""><input aria-label="Year" value=""></fieldset></section>
+    <section><h2>Traveler 2:</h2><input name="rtiTraveler.travelers[1].firstName" required value=""><fieldset><legend>Date of birth</legend><input aria-label="Day" value=""><input aria-label="Year" value=""></fieldset></section>
+    <button>Continue</button></body></html>`;
+  const emptyStep = await run("get_checkout_step", twoTravelersEmpty, {}, { url });
+  assert.ok(emptyStep.out.missing_required_fields.includes("Traveler 1: Date of birth"));
+  assert.ok(emptyStep.out.missing_required_fields.includes("Traveler 2: Date of birth"));
+  const saveChecked = `<html><body>${header(true)}${panel("460.00")}
+    <select name="rtiTraveler.travelers[0].travelerSelectedIndex"><option value="0" selected>Traveler 1</option></select>
+    <input type="checkbox" id="cs0" name="confirmationSave-0" checked><label for="cs0">Save information to my MileagePlus® profile.</label>
+    <button>Continue</button></body></html>`;
+  const warnStep = await run("get_checkout_step", saveChecked, {}, { url });
+  assert.equal(warnStep.out.missing_required_fields.length, 0);
+  assert.match(warnStep.out.next_step, /Save information to my MileagePlus profile/);
 });
