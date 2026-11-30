@@ -86,8 +86,9 @@
       const challenge = [...headings, ...alerts].find(t => /verify (?:that )?you(?:'re| are) human|access denied|unusual traffic|security check|complete (?:the|this) captcha/i.test(t));
       const challengeFrame = [...document.querySelectorAll('iframe')].find(e => visible(e) && /(?:captcha|challenge)/i.test(e.title) && e.getBoundingClientRect().height > 70);
       const errors = uniqueAlerts.filter(t => /wrong|invalid|incorrect|unable|try again|locked|too many|expired|attempts? (?:left|remaining)|does not match|not recognized|not match/i.test(t));
-      // United shows "Hi, <name>" in the header when signed in; Sign out sits in a closed menu.
-      const greeting = /\bHi,\s/.test(document.querySelector('header')?.innerText || '') ? 'header greeting (signed in)' : null;
+      // United shows "Hi, <name>" in the header when signed in, or "Hi, <name>" next to a visible "Sign in" button when only remembered.
+      const signInVisible = [...document.querySelectorAll('header a, header button')].some(e => visible(e) && /^sign in$/i.test(e.innerText.trim()));
+      const greeting = !signInVisible && /\bHi,\s/.test(document.querySelector('header')?.innerText || '') ? 'header greeting (signed in)' : null;
       const signout = controls.find(t => /^(?:sign out|log out)$/i.test(t)) || greeting;
       const mfaText = [...headings, ...alerts, ...content.split('\n')].find(t => /we(?:'ve| have)? sent (?:you )?(?:a |an |the )?(?:verification |security |one.time )?code|enter (?:the |your )?(?:six.digit|6.digit|verification|one.time|security) (?:code|passcode)|enter code|choose (?:how|where) .*code|verify your identity/i.test(t));
       return { url: location.href, origin: location.origin, idVisible: visible(id), pwVisible: visible(pw), pwFilled: visible(pw) && pw.value.length > 0, account: document.querySelector('input#username')?.value || null, maskedAccount: ([...document.querySelectorAll('main *, form *')].filter(e => !e.children.length && e.getClientRects().length).map(e => (e.textContent || '').trim()).find(t => /^[*•]{3,}[A-Za-z0-9]{2,4}$/.test(t)) || null), codeCount: code.length, digitBoxes: single.length ? 0 : digits.length, errors: [...new Set(errors)], challenge: challenge || (challengeFrame ? challengeFrame.title : null), signout, mfaText };
@@ -229,7 +230,12 @@
         s = await read();
         const initial = outcome(s);
         if (initial) return initial;
-        if (!s.pwVisible || !s.pwFilled || !s.account || s.account.toLowerCase() !== identifier.trim().toLowerCase()) return fail("invalid_input", "Securely fill the password for the matching current account first. No submission was made.");
+        const idNorm = identifier.trim().toLowerCase();
+        const acct = s.account?.trim() || "";
+        const acctMasked = /^[*•]{3,}[A-Za-z0-9]{2,4}$/.test(acct) ? acct : !s.idVisible ? s.maskedAccount : null;
+        const exactMatch = !!acct && !acctMasked && acct.toLowerCase() === idNorm;
+        const maskedMatch = !!acctMasked && idNorm.endsWith(acctMasked.replace(/^[*•]+/, "").toLowerCase());
+        if (!s.pwVisible || !s.pwFilled || (!exactMatch && !maskedMatch)) return fail("invalid_input", "Securely fill the password for the matching current account first. No submission was made.");
       }
       const remember = await js(wanted => {
         if (location.origin !== "https://www.united.com") return false;

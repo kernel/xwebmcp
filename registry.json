@@ -4636,7 +4636,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Back to draft after migrating to kind cdp: the body still runs in the page through js(), but clicking Continue on travel_add_ons, seat_map, and travel_options triggers United tag-manager cross-origin tracking iframes whose navigation made the page runtime drop the result with \"Cannot return tool results after a cross-origin navigation\" even though the SPA transition succeeded. Needs fresh independent QA."
+      "notes": "Back to draft after migrating to kind cdp and adding a brief continue-button wait: the body still runs in the page through js(), avoiding page-runtime \"Cannot return tool results after a cross-origin navigation\" drops from United tag-manager iframes, and waits up to 5 s when the step continue button briefly hides or disables during a seat save. Needs fresh independent QA."
     },
     {
       "domain": "united.com",
@@ -4755,12 +4755,9 @@
         "https://united.com/*",
         "https://*.united.com/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (2026-10-04, login.js sha 0ed11bed, user-authorized credentials, no account changes): input validation (missing mode, credentials without password, otp with identifier, malformed otp, unknown mode) rejected without submission; full-form credentials sign-in authenticated with no MFA (twice, after a site sign-out); credentials, mismatched identifier and prefilled_password while already signed in refused with no submission; otp without a code step refused; outputs schema-conformant and never contain the password or account number. The remembered-account path (masked number + password; signs in only when the suffix matches) was verified live only by the author, as United showed QA the full form. Unverified: remembered-account mismatch refusal live, wrong-password/lockout (not attempted), MFA/OTP continuation, challenges, prefilled_password success, remember_me true.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after remembered-account fixes: ignores remembered header greetings when a visible \"Sign in\" button is present (matching get_page_context and get_checkout_step), and allows prefilled_password mode to match a masked remembered account suffix (e.g. *****123) like credentials mode does. Needs fresh independent QA."
     },
     {
       "domain": "united.com",

@@ -288,3 +288,41 @@ test("united get_checkout_step: multi-traveler empty DOB attribution and save-to
   assert.equal(warnStep.out.missing_required_fields.length, 0);
   assert.match(warnStep.out.next_step, /Save information to my MileagePlus profile/);
 });
+
+test("united continue_checkout: waits briefly when seat_map continue button re-renders after seat save", async () => {
+  const html = `<html><body><div id="seat-map-total-price">Subtotal (all seats): $89.99</div><div id="footer"></div></body></html>`;
+  const document = new Document(html);
+  const proto = Object.getPrototypeOf(document.body);
+  const loc = { href: "https://www.united.com/en/us/book-flight/seatmap/x?tqp=R", pathname: "/en/us/book-flight/seatmap/x", search: "?tqp=R" };
+  let polls = 0;
+  proto.click = function () {
+    if (/^Continue to checkout$/i.test(this.textContent || "")) {
+      loc.pathname = "/en/us/book-flight/checkout/x";
+      loc.href = "https://www.united.com/en/us/book-flight/checkout/x?tqp=R";
+      const next = new Document(`<div><div>Total due</div><div>$499.00</div><button>Next step</button></div>`).root.children[0];
+      document.body.childNodes.push(next);
+      next.parentNode = document.body;
+    }
+  };
+  const context = {
+    document, navigator: {}, URL, JSON, Number, Math, Date, Infinity,
+    js: (fn, opts) => fn(opts?.arg),
+    location: loc,
+    setTimeout: (fn) => {
+      polls++;
+      if (polls === 2 && !document.querySelector("button")) {
+        const btn = new Document(`<button>Continue to checkout</button>`).root.children[0];
+        document.getElementById("footer").childNodes.push(btn);
+        btn.parentNode = document.getElementById("footer");
+      }
+      setImmediate(fn);
+      return 0;
+    }
+  };
+  context.globalThis = context;
+  const [tool] = runInNewContext(`(${load("continue_checkout")})`, context);
+  const out = plain(await tool.execute({ confirm: true, from_step: "seat_map", expected_seat_subtotal: 89.99 }));
+  assert.equal(out.status, "continued");
+  assert.equal(out.step, "travel_options");
+  assert.equal(out.total_due, 499);
+});
