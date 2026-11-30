@@ -134,7 +134,28 @@
       const no = insRadios.filter(isDecline);
       const price = yes.length === 1 ? money(lab(yes[0])) : null;
       const trip = no.length === 1 ? money(lab(no[0])) : null;
-      const current = trip == null ? null : price != null && total != null && Math.abs(trip + (yes[0].checked ? price : 0) - total) < 0.005;
+      const seatCharges = () => {
+        const m = /Price breakdown([\s\S]*?)Total due/i.exec(text(document.body));
+        if (!m) return 0;
+        let sum = 0;
+        for (const hit of m[1].matchAll(/(?:Economy Plus|Preferred seats?|Seat selection|\bSeats?)[®™℠]?\s*\$\s?([\d,]+\.\d{2})/gi)) sum += Number(hit[1].replace(/,/g, ""));
+        return sum;
+      };
+      let current = null;
+      if (trip != null) {
+        if (price != null && total != null) {
+          const uninsured = total - (yes[0].checked ? price : 0);
+          if (Math.abs(trip - uninsured) < 0.005) {
+            current = true;
+          } else {
+            const seats = seatCharges();
+            const excluded = uninsured - trip;
+            current = seats > 0 && !/Update on Insurance Quote/i.test(text(document.body)) && excluded >= seats - 0.01 && excluded <= seats * 1.25 + 0.01;
+          }
+        } else {
+          current = false;
+        }
+      }
       insurance = { price, choice: checked ? (isDecline(checked) ? "decline" : "accept") : null, quote_current: current };
     }
     return { status: "ok", step, add_ons: addOns, total_due: total, insurance_offer: insurance };
