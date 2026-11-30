@@ -269,11 +269,16 @@ test("once a change is sent, only confirmation or an outright refusal settles it
   // A refusal status is settled by reading the thread back: unchanged means it was not applied.
   const rejected = seeded();
   rejected.acknowledge = 13;
-  failed("mark_message_spam", await run("mark_message_spam", { message_id: hex("1001") }, rejected), "site_error", /refused the change \(status 13\) and the thread, read back, does not show it: it was not applied/);
+  failed("mark_message_spam", await run("mark_message_spam", { message_id: hex("1001") }, rejected), "site_error", /refused the change \(status 13\) and the thread, read back, has exactly the labels it had before: it was not applied/);
   assert.equal(rejected.writes.length, 1);
   assert.equal(rejected.requests.at(-1).path, "/sync/u/0/i/fd");
-  // A refusal status whose read-back fails, or lacks labels, settles nothing.
+  // A refusal status whose read-back fails settles nothing.
   await unknown(...trash, box => { box.acknowledge = 13; box.failReadsAfterWrite = true; }, /answered the change with status 13, and the thread could not be read back/);
+  // Nor does a refusal after which the thread shows part of the change: only the additions, or only one message.
+  await unknown("update_message_labels", { message_id: hex("1001"), add_label_ids: ["STARRED"], remove_label_ids: ["Label_1"] }, box => { box.acknowledge = 13; box.refusedButApplies = "adds"; }, /status 13, and the thread, read back, shows neither the whole change nor exactly the labels from before/);
+  await unknown("trash_thread", { thread_id: hex("1000") }, box => { box.acknowledge = 13; box.refusedButApplies = "first"; }, /shows neither the whole change nor exactly the labels from before/);
+  // A redirect in answer to a change is not followed, and says nothing about the change.
+  await unknown(...trash, box => { const fetched = box.requests.push.bind(box.requests); box.requests.push = request => { if (request.path.endsWith("/i/s") && Array.isArray(request.body[1])) box.signInRedirect = true; return fetched(request); }; }, /answered the change with a redirect, which was not followed/);
   const refused = seeded();
   refused.syncStatus = 400;
   failed("trash_message", await run("trash_message", { message_id: hex("1001") }, refused), "site_error", /HTTP 400 and refused the change; it was not applied/);
@@ -293,11 +298,12 @@ test("requests never leave mail.google.com or follow a redirect, so a change can
   ok("trash_message", await run("trash_message", { message_id: hex("1001") }, box));
   assert.ok(box.requests.length >= 4);
   for (const request of box.requests) assert.deepEqual([request.mode, request.redirect, request.credentials], ["same-origin", "manual", "same-origin"], request.path);
-  // A sign-in redirect is Gmail refusing the request: nothing is followed and nothing was applied.
+  // A redirect before anything was sent is Gmail asking for a sign-in: nothing is followed, nothing is written.
   const expired = seeded();
   expired.signInRedirect = true;
   failed("trash_message", await run("trash_message", { message_id: hex("1001") }, expired), "not_authenticated", /Sign in/);
   assert.equal(expired.writes.length, 0);
+  assert.ok(expired.requests.every(request => !Array.isArray(request.body && request.body[1])), "the change itself was never sent");
   failed("list_labels", await run("list_labels", {}, expired), "not_authenticated", /Sign in/);
   failed("get_thread", await run("get_thread", { thread_id: hex("2000") }, expired), "not_authenticated");
 });
@@ -360,7 +366,7 @@ test("create_label refuses duplicates, reserved names and bad input without crea
   const original = partial.labels.push.bind(partial.labels);
   partial.labels.push = record => { writes++; if (writes === 2) partial.acknowledge = 9; return original(record); };
   const result = failed("create_label", await run("create_label", { display_name: "New/Child/Leaf" }, partial), "site_error", /Parent labels created before this failure: Label_\d+, Label_\d+\./);
-  assert.match(result.error_message, /refused the label change \(status 9\) and the label list, read back, does not show it/);
+  assert.match(result.error_message, /refused the label change \(status 9\) and the label list, read back, is as it was before: it was not applied/);
   const unknown = mailbox();
   unknown.failWrite = true;
   failed("create_label", await run("create_label", { display_name: "Unknown" }, unknown), "outcome_unknown", /unknown whether the change was applied/);
@@ -428,6 +434,12 @@ test("update_label refuses system labels, unknown labels, name clashes and bad i
   unreadable.acknowledge = 3;
   unreadable.failReadsAfterWrite = true;
   failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, unreadable), "outcome_unknown", /status 3/);
+  // Refused, yet the label read back is neither as asked nor as before: not "not applied".
+  const half = mailbox();
+  half.acknowledge = 3;
+  half.refusedButApplies = "adds";
+  failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed", color_preset: "LABEL_COLOR_PRESET_RED" }, half), "outcome_unknown", /status 3, and the label list, read back, shows neither the whole change nor the label as it was before/);
+  assert.equal(half.writes.length, 1);
   const offline = mailbox();
   offline.failWrite = true;
   failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, offline), "outcome_unknown");

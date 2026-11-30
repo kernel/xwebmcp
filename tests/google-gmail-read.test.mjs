@@ -219,12 +219,40 @@ test("search_threads leaves out Spam and Trash messages inside a matching conver
     const reached = ok("search_threads", await run("search_threads", input, mixed())).threads[0];
     assert.deepEqual([reached.message_count, reached.messages.map(m => m.id)], [3, [hex("8000"), hex("8001"), hex("8003")]], JSON.stringify(input));
   }
-  // "-in:trash" in the query is not a way into Trash.
-  assert.equal(ok("search_threads", await run("search_threads", { query: "Mixed -in:trash" }, mixed())).threads[0].message_count, 2);
+  // Only a positive operator of the query opens Trash: not a negated one, and not the words inside a quoted phrase.
+  for (const query of ["Mixed -in:trash", "Mixed -(in:trash)", "Mixed \"notes in:trash\""]) {
+    const box = mixed();
+    box.message(hex("8000")).message.snippet = "notes in:trash";
+    const closed = ok("search_threads", await run("search_threads", { query }, box)).threads[0];
+    assert.deepEqual([closed.message_count, closed.messages.map(m => m.id)], [2, [hex("8000"), hex("8003")]], query);
+  }
   // A conversation whose only matching mail is hidden is not returned in the views that show messages.
   const hidden = seeded();
   hidden.add(thread("8100", [message("8100", { subject: "Only spam and drafts", labels: ["^all", "^s"] }), message("8101", { sync_id: "msg-a:r-9000000000000000009", subject: "Only spam and drafts", labels: ["^all", "^r"] })]));
   assert.deepEqual(ok("search_threads", await run("search_threads", { query: "Only" }, hidden)).threads, []);
+});
+
+test("search_threads never shows mail whose folder it cannot tell", async () => {
+  const mixed = () => {
+    const box = seeded();
+    box.add(thread("8000", [message("8000", { subject: "Mixed folders", labels: ["^all", "^i"] }), message("8001", { subject: "Mixed folders", labels: ["^all", "^s"] }), message("8002", { sync_id: "msg-a:r-9000000000000000008", subject: "Mixed folders", labels: ["^all", "^r"] })]));
+    return box;
+  };
+  // The detail read came without labels: the list record of the same thread supplies them.
+  const fromList = mixed();
+  fromList.detailLabels = false;
+  const listed = ok("search_threads", await run("search_threads", { query: "Mixed" }, fromList)).threads[0];
+  assert.deepEqual([listed.message_count, listed.messages.map(m => [m.id, m.label_ids])], [1, [[hex("8000"), ["INBOX"]]]]);
+  // Neither record states labels: nothing of the thread can be shown to be safe to return.
+  const unknown = mixed();
+  unknown.detailLabels = false;
+  unknown.listLabels = false;
+  assert.deepEqual(ok("search_threads", await run("search_threads", { query: "Mixed" }, unknown)).threads, []);
+  // The single-item reads refuse instead of guessing.
+  failed("get_thread", await run("get_thread", { thread_id: hex("8000") }, unknown), "site_error", /did not include this mail's labels/);
+  failed("get_message", await run("get_message", { message_id: hex("8000") }, unknown), "site_error", /did not include this mail's labels/);
+  failed("get_draft", await run("get_draft", { draft_id: "r-9000000000000000008" }, unknown), "site_error", /did not include this mail's labels/);
+  assert.deepEqual(ok("list_drafts", await run("list_drafts", {}, unknown)).drafts, []);
 });
 
 test("search_threads keeps a large page within the output limit and says what it left out", async () => {
@@ -237,9 +265,20 @@ test("search_threads keeps a large page within the output limit and says what it
   const kept = result.threads.filter(t => t.messages), omitted = result.threads.filter(t => t.messages_omitted);
   assert.ok(kept.length > 0 && omitted.length > 0 && kept.length + omitted.length === 50);
   assert.deepEqual(Object.keys(omitted[0]).sort(), ["id", "message_count", "messages_omitted", "view_url"]);
-  assert.deepEqual([kept[0].messages[0].to_recipients.length, kept[0].messages[0].recipients_truncated], [100, true]);
+  assert.deepEqual([kept[0].messages[0].to_recipients.length, kept[0].messages[0].recipients_truncated], [50, true]);
   // Every thread is still named, in order, so nothing is silently lost.
-  assert.equal(result.threads.findIndex(t => t.messages_omitted), kept.length);
+  assert.ok(result.threads.findIndex(t => t.messages_omitted) > 0);
+  // A thread is weighed before it is accepted: one that does not fit what is left is left out whole, while a
+  // smaller one after it still goes in.
+  const uneven = mailbox();
+  const heavy = Array.from({ length: 50 }, (_, index) => [1, `${"long-address-".repeat(7)}${index}@example.com`, "Display name ".repeat(7) + index]);
+  uneven.add(thread("41000", [message("41000", { subject: "Uneven small" })]));
+  uneven.add(thread("42000", Array.from({ length: 5 }, (_, part) => message(String(42000 + part), { subject: "Uneven heavy", to: heavy, cc: heavy }))));
+  uneven.add(thread("43000", Array.from({ length: 5 }, (_, part) => message(String(43000 + part), { subject: "Uneven heavy", to: heavy, cc: heavy }))));
+  uneven.add(thread("44000", [message("44000", { subject: "Uneven small" })]));
+  const page = ok("search_threads", await run("search_threads", { query: "Uneven" }, uneven));
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) < 240 * 1024);
+  assert.deepEqual(page.threads.map(t => [t.id, !!t.messages, t.messages_omitted === true]), [[hex("44000"), true, false], [hex("43000"), true, false], [hex("42000"), false, true], [hex("41000"), true, false]]);
 });
 
 test("search_threads pages with a token bound to its query", async () => {
@@ -317,6 +356,13 @@ test("get_thread bounds long threads and says which bodies were cut", async () =
   assert.equal(long.message_count, 60);
   assert.ok(long.messages.length > 0 && long.messages.length < 60);
   assert.deepEqual(long.omitted_message_ids, Array.from({ length: 60 - long.messages.length }, (_, index) => hex(String(30000 + long.messages.length + index))));
+  // The message that does not fit what is left is left out even though some budget remains, and so are all after it.
+  const uneven = mailbox();
+  const heavy = Array.from({ length: 50 }, (_, index) => [1, `${"long-address-".repeat(20)}${index}@example.com`, "Display name ".repeat(15) + index]);
+  uneven.add(thread("45000", [...Array.from({ length: 4 }, (_, index) => message(String(45000 + index), { to: heavy, cc: heavy, bcc: heavy })), message("45004", {})]));
+  const cut = ok("get_thread", await run("get_thread", { thread_id: hex("45000"), message_format: "METADATA_ONLY" }, uneven));
+  assert.ok(Buffer.byteLength(JSON.stringify(cut)) < 240 * 1024);
+  assert.deepEqual([cut.messages.map(m => m.id), cut.omitted_message_ids], [[45000, 45001].map(n => hex(String(n))), [45002, 45003, 45004].map(n => hex(String(n)))]);
 });
 
 test("get_message reads one message, including replies deep in a thread, and refuses drafts", async () => {
@@ -426,10 +472,29 @@ test("list_drafts counts drafts, not conversations, and never passes a sibling d
   // A conversation's only draft needs no naming.
   const lone = ok("list_drafts", await run("list_drafts", { query: "Lone" }, several()));
   assert.deepEqual([lone.drafts.map(d => d.id), lone.unverified_sibling_draft_ids], [["r-9100000000000000009"], undefined]);
-  // Drafts the Drafts folder itself would not list are not results.
+  // Drafts the Drafts folder itself would not list are not results: other kinds of draft, and drafts in Trash or Spam.
   const folder = several();
   folder.message("msg-a:r-9100000000000000002").message.labels.push("^cr");
   assert.deepEqual(ok("list_drafts", await run("list_drafts", {}, folder)).drafts.map(d => d.id), ["r-9100000000000000009", "r-9100000000000000001", "r-9100000000000000003"]);
+  const binned = several();
+  binned.message("msg-a:r-9100000000000000001").message.labels.push("^k");
+  binned.message("msg-a:r-9100000000000000003").message.labels.push("^s");
+  assert.deepEqual(ok("list_drafts", await run("list_drafts", {}, binned)).drafts.map(d => d.id), ["r-9100000000000000009", "r-9100000000000000002"]);
+  const queried = ok("list_drafts", await run("list_drafts", { query: "travel" }, binned));
+  assert.deepEqual([queried.drafts.map(d => d.id), queried.unverified_sibling_draft_ids], [["r-9100000000000000002"], undefined], "a binned draft is not even an unverified sibling");
+  // A token that points inside a Gmail page only continues with the page size it was cut with.
+  const sized = several();
+  const cutAtTwo = ok("list_drafts", await run("list_drafts", { page_size: 2 }, sized));
+  failed("list_drafts", await run("list_drafts", { page_size: 1, page_token: cutAtTwo.next_page_token }, sized), "invalid_input", /cut with page_size 2; pass the same page_size/);
+  failed("list_drafts", await run("list_drafts", { page_token: cutAtTwo.next_page_token }, sized), "invalid_input", /page_size 2/);
+  assert.equal(ok("list_drafts", await run("list_drafts", { page_size: 2, page_token: cutAtTwo.next_page_token }, sized)).drafts.length, 2);
+  // An output budget too small for the next draft names it instead of returning it.
+  const crowded = mailbox();
+  const heavy = Array.from({ length: 50 }, (_, index) => [1, `${"long-address-".repeat(20)}${index}@example.com`]);
+  for (let index = 0; index < 12; index++) crowded.add(thread(String(50000 + index * 10), [message(String(50001 + index * 10), { sync_id: `msg-a:r-92000000000000000${10 + index}`, subject: "Crowded draft", to: heavy, cc: heavy, bcc: heavy, labels: ["^all", "^r"] })], { sync_id: `thread-a:r-93000000000000000${10 + index}` }));
+  const bounded = ok("list_drafts", await run("list_drafts", { page_size: 12 }, crowded));
+  assert.ok(Buffer.byteLength(JSON.stringify(bounded)) < 240 * 1024);
+  assert.ok(bounded.drafts.length > 0 && bounded.omitted_draft_ids.length > 0 && bounded.drafts.length + bounded.omitted_draft_ids.length === 12);
 });
 
 test("get_draft reads a draft by draft id or message id and refuses other mail", async () => {

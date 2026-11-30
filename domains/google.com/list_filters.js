@@ -29,7 +29,7 @@
     to_recipients: GM_STRINGS,
     cc_recipients: GM_STRINGS,
     bcc_recipients: GM_STRINGS,
-    recipients_truncated: { type: "boolean", description: "Present and true when a recipient list was longer than 100 addresses and was cut to the first 100." },
+    recipients_truncated: { type: "boolean", description: "Present and true when a recipient list was longer than 50 addresses and was cut to the first 50." },
     date: { type: "string", description: "RFC 3339 UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)." },
     internal_date: { type: "string", description: "When Gmail received the message, in epoch milliseconds." },
     plaintext_body: { type: "string", description: "The body Gmail renders, converted from its HTML to plain text with markdown-style links. Only with PLAIN_TEXT or FULL_CONTENT." },
@@ -291,12 +291,15 @@
           gmStop("site_error", "A request to Gmail failed at the network level" + (error && error.name === "TimeoutError" ? " (timed out)" : "") + ". Nothing was changed by this request.");
         }
       };
-      const gmRefused = response => response.type === "opaqueredirect" || response.status === 401 || response.status === 403;
+      // A redirect is not followed, and a page cannot see where it leads: for a read it is taken as Gmail asking for a
+      // sign-in; for a change it settles nothing.
+      const gmRedirected = response => response.type === "opaqueredirect";
+      const gmRefused = response => gmRedirected(response) || response.status === 401 || response.status === 403;
       // One /sync/u/<n>/i/<endpoint> call. Each call names itself as a new client, so its change number 1 never collides
       // with the tab's own pending changes. capabilities turns on optional parts of a snapshot (gmSnapshot). For a write,
       // only an answer that settles the outcome is returned or reported as an error: Gmail refusing the request outright
-      // (a sign-in redirect, HTTP 4xx) means it was not applied; anything else that is not Gmail's sync answer leaves the
-      // outcome unknown.
+      // (HTTP 4xx) means it was not applied; anything else that is not Gmail's sync answer, a redirect included, leaves
+      // the outcome unknown.
       const gmSync = async (session, endpoint, body, { capabilities = [], write = false } = {}) => {
         const clientId = [...crypto.getRandomValues(new Uint8Array(8))].map(byte => byte.toString(16).padStart(2, "0")).join("");
         const context = [null, null, capabilities, null, session.ik, null, 25, session.build, 1, 5, "", -new Date().getTimezoneOffset() * 60000, clientId, null, null, session.client_number, "", "", Date.now(), null, 0];
@@ -305,6 +308,7 @@
           headers: { "Content-Type": "application/json", "X-Framework-Xsrf-Token": session.xsrf, "X-Gmail-BTAI": JSON.stringify(context), "X-Google-BTD": "1" },
           body: JSON.stringify(body)
         }, write);
+        if (write && gmRedirected(response)) gmStop("outcome_unknown", "Gmail answered the change with a redirect, which was not followed and does not say whether the change was applied. Do not repeat it blindly: read the current state first (get_thread or list_labels); if the tab is signed out, sign in.");
         if (gmRefused(response)) gmStop("not_authenticated", GM_SIGNED_OUT + (write ? " The change was not applied." : ""));
         let json = null;
         try { json = JSON.parse(await response.text()); } catch { json = null; }
@@ -372,7 +376,7 @@
       };
 
       // --- reading threads and messages ----------------------------------------------------------------------------
-      const gmPerson = entry => (Array.isArray(entry) && typeof entry[1] === "string" && entry[1] ? { email: entry[1], name: typeof entry[2] === "string" && entry[2] ? entry[2] : null } : null);
+      const gmPerson = entry => (Array.isArray(entry) && typeof entry[1] === "string" && entry[1] ? { email: entry[1].slice(0, 320), name: typeof entry[2] === "string" && entry[2] ? entry[2].slice(0, 200) : null } : null);
       const gmPeople = list => (Array.isArray(list) ? list.map(gmPerson).filter(Boolean) : []);
       // An attachment as the web client lists it: [1, <part id>, 1, [0, <url>, <filename>, <mime type>, <bytes>, …]].
       const gmAttachment = entry => {
@@ -416,6 +420,30 @@
       // A message's labels are null when Gmail's record did not carry them: unknown, which is not the same as none.
       const gmHas = (message, label) => Array.isArray(message.labels) && message.labels.includes(label);
       const gmIsDraft = message => gmHas(message, "^r");
+      // Read tools decide by labels what may be returned (drafts, Spam, Trash), so mail whose labels Gmail did not state
+      // is never passed through as if it had none.
+      const gmRequireLabels = message => (Array.isArray(message.labels) ? message : gmStop("site_error", "Gmail's answer did not include this mail's labels, so it cannot be told apart from drafts, Spam or Trash; nothing is returned."));
+      // A thread's detail record with any labels it lacks taken from the same thread's list record.
+      const gmWithListedLabels = (detail, listed) => {
+        if (!detail) return listed;
+        const known = new Map(listed.messages.filter(message => Array.isArray(message.labels)).map(message => [message.sync_id, message.labels]));
+        return { ...detail, messages: detail.messages.map(message => (Array.isArray(message.labels) || !known.has(message.sync_id) ? message : { ...message, labels: known.get(message.sync_id) })) };
+      };
+      // Whether a search query itself opens Trash: a positive in:trash or in:anywhere operator, outside quotes and outside
+      // any negated term or group.
+      const gmReachesTrash = query => {
+        const negatedGroups = [false];
+        let quoted = false;
+        for (let i = 0; i < query.length; i++) {
+          const ch = query[i], before = i > 0 ? query[i - 1] : " ";
+          if (ch === "\"") { quoted = !quoted; continue; }
+          if (quoted) continue;
+          if (ch === "(" || ch === "{") negatedGroups.push(negatedGroups[negatedGroups.length - 1] || before === "-");
+          else if (ch === ")" || ch === "}") { if (negatedGroups.length > 1) negatedGroups.pop(); }
+          else if (!negatedGroups[negatedGroups.length - 1] && /[\s({]/.test(before) && /^in:(trash|anywhere)(?![\w-])/i.test(query.slice(i, i + 13))) return true;
+        }
+        return false;
+      };
       // Fetches whole threads by the web client's thread ids; ids Gmail does not know are simply absent from the result.
       const gmFetchThreads = async (session, syncIds) => {
         const threads = new Map(), chunks = [];
@@ -448,16 +476,17 @@
         return { threads, cursor: json[3] === 1 ? cursor : null };
       };
       // Page tokens are opaque to callers: <Gmail page number>.<checksum of the query>.<items of that page already
-      // returned>.<Gmail's cursor for that page>. Null when there is nothing further to point at.
+      // returned>.<page size that window was cut with>.<Gmail's cursor for that page>. Null when there is nothing further
+      // to point at. A token that points inside a Gmail page only makes sense with the page size it was issued for.
       const gmQueryChecksum = query => { let hash = 5381; for (const ch of query) hash = ((hash * 33) ^ ch.codePointAt(0)) >>> 0; return hash.toString(36); };
-      const gmPageToken = (query, page, cursor, offset = 0) => ((page > 0 && !cursor) || (page === 0 && !offset) ? null : page + "." + gmQueryChecksum(query) + "." + offset + "." + (cursor || ""));
+      const gmPageToken = (query, page, cursor, offset = 0, size = 0) => ((page > 0 && !cursor) || (page === 0 && !offset) ? null : page + "." + gmQueryChecksum(query) + "." + offset + "." + (offset ? size : 0) + "." + (cursor || ""));
       const gmReadPageToken = (token, query) => {
-        if (token === undefined || token === "") return { page: 0, cursor: null, offset: 0 };
-        const match = /^(\d{1,6})\.([0-9a-z]{1,8})\.(\d{1,4})\.(.{0,2000})$/.exec(token);
-        const page = match ? Number(match[1]) : 0, offset = match ? Number(match[3]) : 0;
-        if (!match || (page > 0 ? !match[4] : !offset || match[4])) gmStop("invalid_input", "page_token is not a token returned by this tool.");
+        if (token === undefined || token === "") return { page: 0, cursor: null, offset: 0, size: 0 };
+        const match = /^(\d{1,6})\.([0-9a-z]{1,8})\.(\d{1,4})\.(\d{1,2})\.(.{0,2000})$/.exec(token);
+        const page = match ? Number(match[1]) : 0, offset = match ? Number(match[3]) : 0, size = match ? Number(match[4]) : 0;
+        if (!match || (page > 0 ? !match[5] : !offset || match[5]) || !offset !== !size) gmStop("invalid_input", "page_token is not a token returned by this tool.");
         if (match[2] !== gmQueryChecksum(query)) gmStop("invalid_input", "page_token was issued for a different query; repeat the original query (and include_trash) with it, or omit the token.");
-        return { page, cursor: match[4] || null, offset };
+        return { page, cursor: match[5] || null, offset, size };
       };
       // The "Show original" page of one message: the link Gmail offers to download the raw message (which names the
       // message's id). Null when Gmail says the message does not exist.
@@ -521,7 +550,7 @@
         const original = await gmOriginal(session, /^msg-a:/.test(message.sync_id) ? message.sync_id : "msg-f:" + gmHexToDecimal(message.id));
         if (!original) gmStop("not_found", GM_NOT_FOUND("message", message.id));
         if (!original.download_path) gmStop("site_error", "Gmail's \"Show original\" page offered no download of the raw message; the site may have changed.");
-        const response = await gmFetch(original.download_path, { mode: "cors", redirect: "follow" });
+        const response = await gmFetch(original.download_path, { mode: "cors", redirect: "follow", referrerPolicy: "no-referrer" });
         let host = "";
         try { host = new URL(response.url).host; } catch { host = ""; }
         if (response.status !== 200 || !GM_DOWNLOAD_HOSTS.includes(host)) gmStop("site_error", "Gmail did not serve the raw message for download (HTTP " + response.status + "); the raw source is unavailable. The other message formats still work.");
@@ -540,7 +569,7 @@
         return GM_ORIGIN + "/mail" + session.user_path + "/#all/" + token;
       };
       // Recipient lists are bounded so that one message cannot spend the whole budget on addresses.
-      const GM_RECIPIENT_LIMIT = 100;
+      const GM_RECIPIENT_LIMIT = 50;
       const gmRecipients = (message, out) => {
         const lists = { to_recipients: message.to, cc_recipients: message.cc, bcc_recipients: message.bcc };
         for (const [key, people] of Object.entries(lists)) out[key] = people.slice(0, GM_RECIPIENT_LIMIT).map(person => person.email);
@@ -577,7 +606,7 @@
       // A draft in the output shape of the official tools. Its id is the web client's own draft reference ("r…"), which
       // is also the draft id of the Gmail API; message_id is the id of the draft's message.
       const gmDraftId = message => (/^msg-a:(r-?\d+)$/.exec(message.sync_id) || [null, message.id])[1];
-      const gmDraftOut = (session, message, level, budget = { left: GM_OUTPUT_BUDGET }) => {
+      const gmDraftOut = (session, message, level, budget = { left: GM_OUTPUT_BUDGET }, withBody = true) => {
         const out = { id: gmDraftId(message), message_id: message.id, thread_id: message.thread_id };
         gmRecipients(message, out);
         out.label_ids = gmLabelIds(message.labels);
@@ -587,7 +616,16 @@
         if (date) out.date = date;
         if (level !== "metadata") { out.subject = message.subject; out.snippet = message.snippet; }
         budget.left -= gmBytes(out);
-        return gmBodyOut(out, message, level, budget);
+        return withBody ? gmBodyOut(out, message, level, budget) : out;
+      };
+      // Builds one list item against a copy of the budget and keeps it only if all of it fits; otherwise the budget is
+      // untouched and null is returned, so the caller can name the item as left out instead.
+      const gmIfFits = (budget, build) => {
+        const trial = { left: budget.left };
+        const item = build(trial);
+        if (trial.left < 0) return null;
+        budget.left = trial.left;
+        return item;
       };
 
       // --- changing labels on mail ---------------------------------------------------------------------------------
@@ -601,6 +639,9 @@
         const targets = messages.map(message => message.sync_id);
         const holds = message => Array.isArray(message.labels) && change.present.every(label => message.labels.includes(label)) && change.absent.every(label => !message.labels.includes(label));
         const confirmed = after => !!after && targets.every(id => after.some(message => message.sync_id === id && holds(message)));
+        // Exactly the labels each target had before the change: the only proof that a refused change did nothing.
+        const sameLabels = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every(label => b.includes(label));
+        const untouched = after => !!after && messages.every(message => after.some(now => now.sync_id === message.sync_id && sameLabels(message.labels, now.labels)));
         const stamp = await gmSync(session, "s", [null, null, null, null, 2]);
         const version = Array.isArray(stamp[3]) && Number.isInteger(stamp[3][0]) ? stamp[3][0] : gmStop("site_error", "Gmail did not state the mailbox's current sync version; nothing was changed.");
         const json = await gmSync(session, "s", [null, [[[1, [thread.sync_id, [null, null, null, null, null, null, [change.add.length ? change.add : null, change.remove.length ? change.remove : null, targets]]]]]],
@@ -617,10 +658,10 @@
           try { after = ((await gmFetchThreads(session, [thread.sync_id])).get(thread.sync_id) || { messages: null }).messages; } catch { after = null; }
         }
         if (!confirmed(after)) {
+          if (ack[1] !== 0 && untouched(after)) gmStop("site_error", "Gmail refused the change (status " + ack[1] + ") and the thread, read back, has exactly the labels it had before: it was not applied. Gmail occasionally refuses a change in passing, so it can be tried again.");
           const known = !!after && targets.every(id => after.some(message => message.sync_id === id && Array.isArray(message.labels)));
-          if (ack[1] !== 0 && known) gmStop("site_error", "Gmail refused the change (status " + ack[1] + ") and the thread, read back, does not show it: it was not applied. Gmail occasionally refuses a change in passing, so it can be tried again.");
           gmStop("outcome_unknown", (ack[1] === 0 ? "Gmail acknowledged the change" : "Gmail answered the change with status " + ack[1])
-            + (known ? ", but the thread, read back, does not show it on every targeted message yet." : ", and the thread could not be read back to see whether it was applied.") + GM_UNKNOWN_CHANGE);
+            + (!known ? ", and the thread could not be read back to see whether it was applied." : ack[1] === 0 ? ", but the thread, read back, does not show it on every targeted message yet." : ", and the thread, read back, shows neither the whole change nor exactly the labels from before.") + GM_UNKNOWN_CHANGE);
         }
         return after.map(message => ({ ...message, id: message.id || (thread.messages.find(known => known.sync_id === message.sync_id) || {}).id || null, thread_id: thread.id, thread_sync_id: thread.sync_id }));
       };
@@ -745,9 +786,10 @@
       const gmUserLabels = snapshot => snapshot.labels.filter(record => /^\^x_\d+$/.test(record[0]));
       // Creates (create: true) or saves a label as one numbered change and returns Gmail's stored record of it. As with
       // mail, once the change has been sent its outcome is what Gmail's label list then shows; a refusal status with the
-      // label read back unchanged is a definite failure, and anything unsettled is outcome_unknown.
+      // label read back exactly as before (the record passed as before, or no label for a new one) is a definite failure,
+      // and anything unsettled is outcome_unknown.
       const GM_UNKNOWN_LABEL = " Do not repeat it blindly: check with list_labels first.";
-      const gmSaveLabel = async (session, wire, create) => {
+      const gmSaveLabel = async (session, wire, create, before = null) => {
         const saved = stored => !!stored && stored[1] === wire[1] && (wire[14] === null || JSON.stringify(stored[14]) === JSON.stringify(wire[14])) && (wire[20] === null || stored[20] === wire[20]) && (wire[21] === null || stored[21] === wire[21]);
         const stamp = await gmSync(session, "s", [null, null, null, null, 2]);
         const version = Array.isArray(stamp[3]) && Number.isInteger(stamp[3][0]) ? stamp[3][0] : gmStop("site_error", "Gmail did not state the mailbox's current sync version; nothing was changed.");
@@ -760,9 +802,11 @@
           try { stored = (await gmSnapshot(session)).labels.find(record => record[0] === wire[0]); read = true; } catch { stored = null; }
         }
         if (!saved(stored)) {
-          if (ack[1] !== 0 && read) gmStop("site_error", "Gmail refused the label change (status " + ack[1] + ") and the label list, read back, does not show it: it was not applied. Gmail occasionally refuses a change in passing, so it can be tried again.");
+          // Proof that a refused change did nothing: a new label is absent, an existing one has its settings from before.
+          const untouched = read && (create ? !stored : !!stored && !!before && [1, 14, 20, 21].every(index => JSON.stringify(stored[index] ?? null) === JSON.stringify(before[index] ?? null)));
+          if (ack[1] !== 0 && untouched) gmStop("site_error", "Gmail refused the label change (status " + ack[1] + ") and the label list, read back, is as it was before: it was not applied. Gmail occasionally refuses a change in passing, so it can be tried again.");
           gmStop("outcome_unknown", (ack[1] === 0 ? "Gmail acknowledged the label change" : "Gmail answered the label change with status " + ack[1])
-            + (read ? ", but the label list, read back, does not show it yet." : ", and the label list could not be read back to see whether it was applied.") + GM_UNKNOWN_LABEL);
+            + (!read ? ", and the label list could not be read back to see whether it was applied." : ack[1] === 0 ? ", but the label list, read back, does not show it yet." : ", and the label list, read back, shows neither the whole change nor the label as it was before.") + GM_UNKNOWN_LABEL);
         }
         return stored;
       };

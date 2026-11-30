@@ -49,7 +49,8 @@ export function mailbox() {
     threads: new Map(),
     requests: [], writes: [],
     // Test knobs.
-    acknowledge: 0, ackEntry: undefined, echo: true, echoLabels: true, applyWrites: true, failWrite: false, writeBody: null, failReadsAfterWrite: false,
+    acknowledge: 0, ackEntry: undefined, refusedButApplies: null, echo: true, echoLabels: true, applyWrites: true, failWrite: false, writeBody: null, failReadsAfterWrite: false,
+    listLabels: true, detailLabels: true,
     status: 200, syncStatus: null, signInRedirect: false, conversationLookup: true, downloadStatus: 200, downloadUrl: "https://mail-attachment.googleusercontent.com/attachment/u/0/"
   };
   box.add = item => { box.threads.set(item.sync_id, item); return item; };
@@ -62,33 +63,34 @@ export const filter = (id, text, criteria, actions = {}) => sparse(17, { 0: id, 
 const attachmentWire = attachment => [1, attachment.part, 1, [0, "https://mail.google.com/mail/?ui=2&fabricated=1", attachment.filename, attachment.mime, attachment.size || 10, []]];
 const listMessage = (m, withLabels = true) => sparse(90, { 0: m.sync_id, 1: m.from, 6: m.date, 9: m.snippet, 10: withLabels ? [...m.labels] : null, 17: m.date + 5, ...(m.sync_id.startsWith("msg-a:") ? { 47: m.decimal } : { 55: hex(m.decimal) }) });
 const listThread = (t, version, withLabels = true) => [sparse(25, { 0: t.subject, 1: t.messages.at(-1).snippet, 2: t.messages.at(-1).date, 3: t.sync_id, 4: t.messages.map(m => listMessage(m, withLabels)), ...(t.sync_id.startsWith("thread-a:") ? { 17: t.decimal } : { 19: hex(t.decimal) }) }), version];
-const detailThread = (t, version) => [
+const detailThread = (t, version, withLabels = true) => [
   t.sync_id,
   [sparse(21, { 0: t.sync_id, 1: t.subject, 2: t.messages.at(-1).snippet, 3: t.messages.at(-1).date, 13: t.decimal, ...(t.sync_id.startsWith("thread-f:") ? { 15: hex(t.decimal) } : {}) }),
-    t.messages.map(m => sparse(57, { 0: m.sync_id, 1: m.from, 2: m.date, 3: [...m.labels], 6: m.date + 5, 10: m.snippet, 12: m.attachments.length ? m.attachments.map(attachmentWire) : null, 24: m.decimal, 39: m.header }))],
+    t.messages.map(m => sparse(57, { 0: m.sync_id, 1: m.from, 2: m.date, 3: withLabels ? [...m.labels] : null, 6: m.date + 5, 10: m.snippet, 12: m.attachments.length ? m.attachments.map(attachmentWire) : null, 24: m.decimal, 39: m.header }))],
   t.messages.map(m => [m.sync_id, sparse(55, { 0: m.to, 1: m.cc, 2: m.bcc, 4: m.subject, 5: [null, [[0, null, [null, m.html], 12345]], 0], 6: m.snippet, 7: m.header, 11: [1, m.from[1]], 13: m.attachments.length ? m.attachments.map(a => [attachmentWire(a), null, ""]) : null, 16: m.date + 5, 28: m.decimal, ...(m.sync_id.startsWith("msg-f:") ? { 34: hex(m.decimal) } : {}) })]),
   null, version
 ];
 
-// A small subset of Gmail search, enough for the queries the tools build and the tests type. Like Gmail it matches
-// conversations and names one matching message of each (the latest).
+// A small subset of Gmail search, enough for the queries the tools build and the tests type: terms that must all
+// hold, quoted phrases (literal text), a negated term or one-term group, and grouping parentheses, which are ignored.
+// Like Gmail it matches conversations and names one matching message of each (the latest).
 function search(box, query) {
-  const terms = query.replace(/[()]/g, " ").split(/\s+/).filter(Boolean);
-  const anywhere = terms.includes("in:anywhere") || terms.includes("in:trash") || terms.includes("in:spam");
-  const matches = m => {
-    if (!anywhere && (m.labels.includes("^k") || m.labels.includes("^s"))) return false;
-    return terms.every(term => {
-      if (term === "in:anywhere") return true;
-      if (term === "in:spam") return m.labels.includes("^s");
-      if (term === "in:trash") return m.labels.includes("^k");
-      if (term === "-in:spam") return !m.labels.includes("^s");
-      if (term === "-in:trash") return !m.labels.includes("^k");
-      if (term === "in:^r") return m.labels.includes("^r");
-      if (/^-in:\^/.test(term)) return !m.labels.includes(term.slice(4));
-      if (term.startsWith("subject:")) return m.subject.toLowerCase().includes(term.slice(8).toLowerCase());
-      return (m.subject + " " + m.snippet).toLowerCase().includes(term.toLowerCase());
-    });
+  const tokens = query.match(/-\([^)]*\)|"[^"]*"|[^\s()]+/g) || [];
+  const anywhere = tokens.some(token => ["in:anywhere", "in:trash", "in:spam"].includes(token));
+  const holds = (term, m) => {
+    if (term.startsWith("\"")) return (m.subject + " " + m.snippet).toLowerCase().includes(term.slice(1, -1).toLowerCase());
+    if (/^-\(.*\)$/.test(term)) return !holds(term.slice(2, -1).trim(), m);
+    if (term === "in:anywhere") return true;
+    if (term === "in:spam") return m.labels.includes("^s");
+    if (term === "in:trash") return m.labels.includes("^k");
+    if (term === "-in:spam") return !m.labels.includes("^s");
+    if (term === "-in:trash") return !m.labels.includes("^k");
+    if (term === "in:^r") return m.labels.includes("^r");
+    if (/^-in:\^/.test(term)) return !m.labels.includes(term.slice(4));
+    if (term.startsWith("subject:")) return m.subject.toLowerCase().includes(term.slice(8).toLowerCase());
+    return (m.subject + " " + m.snippet).toLowerCase().includes(term.toLowerCase());
   };
+  const matches = m => (anywhere || !(m.labels.includes("^k") || m.labels.includes("^s"))) && tokens.every(token => holds(token, m));
   return [...box.threads.values()].map(t => ({ thread: t, matched: t.messages.filter(matches).at(-1) })).filter(found => found.matched)
     .sort((a, b) => b.thread.messages.at(-1).date - a.thread.messages.at(-1).date);
 }
@@ -103,11 +105,11 @@ function sync(box, endpoint, body, context) {
     const page = found.slice(offset, offset + size);
     const more = offset + size < found.length;
     return sparse(20, { 0: 0, 3: more ? 1 : 0, 4: box.version, 11: [offset + 1, offset + page.length], 13: sparse(10, { 4: query, ...(more ? { 8: "cursor-" + (offset + size) } : {}), 9: "refresh-token" }),
-      19: [[2, page.map(found => listThread(found.thread, box.version)), 0, [page.map(found => found.matched.snippet), page.map(found => [[found.matched.sync_id]])]]] });
+      19: [[2, page.map(found => listThread(found.thread, box.version, box.listLabels)), 0, [page.map(found => found.matched.snippet), page.map(found => [[found.matched.sync_id]])]]] });
   }
   if (endpoint === "fd") {
     const ids = body[0].map(entry => entry[0]);
-    return [0, ids.map(id => (box.threads.has(id) ? detailThread(box.threads.get(id), box.version) : [id])), ids.filter(id => !box.threads.has(id)), null, [box.version]];
+    return [0, ids.map(id => (box.threads.has(id) ? detailThread(box.threads.get(id), box.version, box.detailLabels) : [id])), ids.filter(id => !box.threads.has(id)), null, [box.version]];
   }
   // endpoint "s"
   if (Array.isArray(body[0])) {
@@ -120,12 +122,21 @@ function sync(box, endpoint, body, context) {
   if (!operation) return [null, null, null, [box.version]];
   box.writes.push(JSON.parse(JSON.stringify(operation)));
   if (box.ackEntry !== undefined) return [[[box.ackEntry]], [0, null, null, null, [], null, 0, box.version], null, [box.version]];
-  if (box.acknowledge !== 0) return [[[[operation[0], box.acknowledge, null, box.version]]], [0, null, null, null, [], null, 0, box.version], null, [box.version]];
+  const refused = box.acknowledge !== 0;
+  // A refusal status normally means nothing happened; refusedButApplies models Gmail applying part of it anyway:
+  // "adds" (only the additions) or "first" (only the first targeted message).
+  if (refused && !box.refusedButApplies) return [[[[operation[0], box.acknowledge, null, box.version]]], [0, null, null, null, [], null, 0, box.version], null, [box.version]];
   box.version += 10;
   if (Array.isArray(operation[1])) {
     const [threadId, payload] = operation[1];
-    const [add, remove, targets] = payload[6];
+    const [add, sentRemove, sentTargets] = payload[6];
+    const remove = refused && box.refusedButApplies === "adds" ? [] : sentRemove;
+    const targets = refused && box.refusedButApplies === "first" ? sentTargets.slice(0, 1) : sentTargets;
     const target = box.threads.get(threadId);
+    if (refused && target) {
+      for (const m of target.messages.filter(candidate => targets.includes(candidate.sync_id))) { m.labels = m.labels.filter(label => !(remove || []).includes(label)); for (const label of add || []) if (!m.labels.includes(label)) m.labels.push(label); }
+      return [[[[operation[0], box.acknowledge, null, box.version]]], [0, null, null, null, [], null, 0, box.version], null, [box.version]];
+    }
     if (target && box.applyWrites) {
       for (const m of target.messages.filter(candidate => targets.includes(candidate.sync_id))) {
         m.labels = m.labels.filter(label => !(remove || []).includes(label));
@@ -141,6 +152,11 @@ function sync(box, endpoint, body, context) {
   const creating = Array.isArray(change[0]);
   const sent = creating ? change[0][0] : change[5][0];
   let stored = box.labels.find(record => record[0] === labelId);
+  if (refused) {
+    // The refused label change that half-applied: the name is saved, the other settings are not.
+    if (stored) stored[1] = sent[1];
+    return [[[[operation[0], box.acknowledge, null, box.version]]], [0, null, null, null, [], null, 0, box.version], null, [box.version]];
+  }
   if (creating) {
     // Like Gmail, a new label is stored shown regardless of the visibility sent with it.
     stored = userLabel(labelId, sent[1], { 8: [5], 12: 1, 14: sent[14], 20: null, 21: 2 });

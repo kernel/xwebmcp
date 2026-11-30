@@ -5,7 +5,7 @@ import { librarySource } from "./google-gmail-page.mjs";
 
 // The snippet is plain page JavaScript; evaluate it once and hand back the pieces under test.
 const NAMES = ["gmInput", "gmHexToDecimal", "gmDecimalToHex", "gmApiId", "gmLabelToApi", "gmLabelToInternal", "gmLabelIds", "gmLabelChange", "gmSession", "gmHtmlToText", "gmDecodeEntities", "gmDate", "gmClip",
-  "gmPageToken", "gmReadPageToken", "gmViewUrl", "gmListThread", "gmDetailThread", "gmMessageOut", "gmBodyOut", "gmDraftOut", "gmDraftId", "gmBytes", "gmHas", "gmIsDraft", "gmLabelOut", "gmLabelWire", "gmApplyLabelSettings", "gmColorInput", "gmLabelName",
+  "gmPageToken", "gmReadPageToken", "gmViewUrl", "gmListThread", "gmDetailThread", "gmMessageOut", "gmBodyOut", "gmDraftOut", "gmDraftId", "gmBytes", "gmHas", "gmIsDraft", "gmRequireLabels", "gmWithListedLabels", "gmReachesTrash", "gmIfFits", "gmLabelOut", "gmLabelWire", "gmApplyLabelSettings", "gmColorInput", "gmLabelName",
   "gmNewLabelWire", "gmFilterOut", "gmFailure", "GM_COLOR_PRESETS", "GM_SYSTEM_LABELS", "GM_SNAPSHOT_CAPABILITIES", "GM_RESERVED_LABEL_NAMES"];
 const load = (page = {}) => runInNewContext(`${librarySource}\n({ ${NAMES.join(", ")} })`, {
   location: { origin: "https://mail.google.com" }, document: { scripts: [] }, window: {}, crypto: globalThis.crypto, btoa: globalThis.btoa, TextEncoder, JSON, BigInt, ...page
@@ -195,18 +195,25 @@ test("dates are RFC 3339 UTC seconds; text is bounded by its serialized size", (
 
 test("page tokens are bound to their query and can point inside a Gmail page", () => {
   const token = lib.gmPageToken("from:a", 1, "Cursor_-abc=");
-  assert.match(token, /^1\.[0-9a-z]+\.0\.Cursor_-abc=$/);
-  assert.deepEqual(plain(lib.gmReadPageToken(token, "from:a")), { page: 1, cursor: "Cursor_-abc=", offset: 0 });
-  assert.deepEqual(plain(lib.gmReadPageToken(undefined, "from:a")), { page: 0, cursor: null, offset: 0 });
-  assert.deepEqual(plain(lib.gmReadPageToken("", "from:a")), { page: 0, cursor: null, offset: 0 });
+  assert.match(token, /^1\.[0-9a-z]+\.0\.0\.Cursor_-abc=$/);
+  assert.deepEqual(plain(lib.gmReadPageToken(token, "from:a")), { page: 1, cursor: "Cursor_-abc=", offset: 0, size: 0 });
+  assert.deepEqual(plain(lib.gmReadPageToken(undefined, "from:a")), { page: 0, cursor: null, offset: 0, size: 0 });
+  assert.deepEqual(plain(lib.gmReadPageToken("", "from:a")), { page: 0, cursor: null, offset: 0, size: 0 });
   assert.equal(lib.gmPageToken("from:a", 4, null), null, "no cursor from Gmail: no further page");
   assert.equal(lib.gmPageToken("from:a", 0, null), null, "the first page needs no token");
-  // The rest of an over-long first page: no cursor yet, only how much of it was returned.
-  assert.deepEqual(plain(lib.gmReadPageToken(lib.gmPageToken("from:a", 0, null, 20), "from:a")), { page: 0, cursor: null, offset: 20 });
-  assert.deepEqual(plain(lib.gmReadPageToken(lib.gmPageToken("from:a", 2, "c.d", 5), "from:a")), { page: 2, cursor: "c.d", offset: 5 });
+  // The rest of an over-long first page: no cursor yet, only how much of it was returned and with which page size.
+  assert.deepEqual(plain(lib.gmReadPageToken(lib.gmPageToken("from:a", 0, null, 20, 20), "from:a")), { page: 0, cursor: null, offset: 20, size: 20 });
+  assert.deepEqual(plain(lib.gmReadPageToken(lib.gmPageToken("from:a", 2, "c.d", 5, 5), "from:a")), { page: 2, cursor: "c.d", offset: 5, size: 5 });
+  // A token that points at the start of a Gmail page carries no page size: any size continues from there.
+  assert.equal(lib.gmPageToken("from:a", 2, "c", 0, 7), lib.gmPageToken("from:a", 2, "c"));
   stops(() => lib.gmReadPageToken(token, "from:b"), "invalid_input", /different query/);
   const sum = token.split(".")[1];
-  for (const bad of ["abc", "1." + sum + ".Cursor", "0." + sum + ".0.", "0." + sum + ".0.cursor", "0." + sum + ".3.cursor", "1." + sum + ".0.", "x." + sum + ".0.c", "1..0.c"]) stops(() => lib.gmReadPageToken(bad, "from:a"), "invalid_input", /not a token/);
+  for (const bad of ["abc", "1." + sum + ".Cursor", "1." + sum + ".0.Cursor", "0." + sum + ".0.0.", "0." + sum + ".0.0.cursor", "0." + sum + ".3.3.cursor", "1." + sum + ".0.0.", "1." + sum + ".3.0.c", "1." + sum + ".0.3.c", "x." + sum + ".0.0.c", "1..0.0.c"]) stops(() => lib.gmReadPageToken(bad, "from:a"), "invalid_input", /not a token/);
+});
+
+test("only a positive folder operator of the query itself opens Trash", () => {
+  for (const query of ["in:trash", "in:anywhere", "invoice in:trash", "(in:anywhere invoice)", "{in:trash in:inbox}", "IN:Trash", "from:a OR in:trash", "-(spam) in:trash", "\"quoted\" in:anywhere", "-{a b} (c (in:trash))"]) assert.equal(lib.gmReachesTrash(query), true, query);
+  for (const query of ["", "invoice", "-in:trash", "-in:anywhere", "subject:\"notes in:trash\"", "\"in:anywhere\"", "-(in:trash)", "-(a (in:trash))", "-{in:trash in:spam}", "-( in:anywhere )", "in:trashcan", "in:trash-old", "plain:in:trash", "within:trash", "xin:trash", "in:inbox", "label:in:anywhere", "a -(b) -(c in:trash) d"]) assert.equal(lib.gmReachesTrash(query), false, query);
 });
 
 test("view URLs carry Gmail's own conversation token", () => {
@@ -237,6 +244,12 @@ test("thread list and detail records are read by position", () => {
   const bare = lib.gmListThread([sparse(25, { 3: "thread-f:9", 4: [sparse(60, { 0: "msg-f:9" })] }), 1]).messages[0];
   assert.equal(bare.labels, null);
   assert.deepEqual([lib.gmHas(bare, "^r"), lib.gmIsDraft(bare), lib.gmHas(listed.messages[0], "^r"), lib.gmIsDraft(listed.messages[0])], [false, false, true, true]);
+  stops(() => lib.gmRequireLabels(bare), "site_error", /did not include this mail's labels/);
+  assert.equal(lib.gmRequireLabels(listed.messages[0]), listed.messages[0]);
+  // A detail record without labels takes them from the list record of the same thread, and only from there.
+  const filled = lib.gmWithListedLabels({ id: "9", messages: [{ sync_id: "msg-a:r6", labels: null }, { sync_id: "msg-f:255", labels: ["^k"] }, { sync_id: "msg-f:999", labels: null }] }, listed);
+  assert.deepEqual(plain(filled.messages.map(m => m.labels)), [["^r"], ["^k"], null]);
+  assert.equal(lib.gmWithListedLabels(undefined, listed), listed);
 
   const summary = sparse(21, { 0: "thread-f:255", 1: "Subject", 13: "255", 15: "ff" });
   const attachment = [1, "0.1", 1, [0, "https://mail.google.com/x", "report.pdf", "application/pdf", 2048, []]];
@@ -288,7 +301,17 @@ test("messages are shaped per format and never exceed the body budget", () => {
   // Recipient lists are bounded and say so.
   const crowd = Array.from({ length: 150 }, (_, index) => ({ email: `r${index}@example.com`, name: "R" + index }));
   const crowded = plain(lib.gmMessageOut(session, { ...message, to: crowd, cc: [], bcc: [] }, "metadata"));
-  assert.deepEqual([crowded.to_recipients.length, crowded.recipients_truncated, crowded.address_display_names.length], [100, true, 101]);
+  assert.deepEqual([crowded.to_recipients.length, crowded.recipients_truncated, crowded.address_display_names.length], [50, true, 51]);
+  // An item is kept only if all of it fits what is left; otherwise the budget is untouched.
+  const room = { left: lib.gmBytes(metadata) };
+  assert.deepEqual(plain(lib.gmIfFits(room, trial => lib.gmMessageOut(session, message, "metadata", trial))), metadata);
+  assert.equal(room.left, 0);
+  const tooSmall = { left: lib.gmBytes(metadata) - 1 };
+  assert.equal(lib.gmIfFits(tooSmall, trial => lib.gmMessageOut(session, message, "metadata", trial)), null);
+  assert.equal(tooSmall.left, lib.gmBytes(metadata) - 1);
+  // Names and addresses are bounded too, so one message's metadata cannot be arbitrarily large.
+  const long = lib.gmListThread([[null, null, null, "thread-f:9", [["msg-f:9", [1, "a".repeat(400) + "@example.com", "N".repeat(500)]]]], 1]).messages[0].sender;
+  assert.deepEqual([long.email.length, long.name.length], [320, 200]);
   assert.equal(metadata.recipients_truncated, undefined);
   assert.deepEqual(plain(lib.gmMessageOut(session, { ...message, labels: null }, "metadata")).label_ids, []);
   const noBody = plain(lib.gmMessageOut(session, { ...message, html: null, sender: null, date_ms: null, internal_ms: null }, "full"));
@@ -307,8 +330,10 @@ test("drafts are shaped with their draft id, message id and format", () => {
   assert.equal(plain(lib.gmDraftOut(session, draft, "plain")).plaintext_body, "Body");
   assert.equal(plain(lib.gmDraftOut(session, draft, "full")).html_body, "<div>Body</div>");
   assert.equal(plain(lib.gmDraftOut(session, draft, "full", { left: 2 })).body_truncated, true);
-  const many = plain(lib.gmDraftOut(session, { ...draft, bcc: Array.from({ length: 101 }, (_, index) => ({ email: `b${index}@example.com`, name: null })) }, "metadata"));
-  assert.deepEqual([many.bcc_recipients.length, many.recipients_truncated], [100, true]);
+  const many = plain(lib.gmDraftOut(session, { ...draft, bcc: Array.from({ length: 51 }, (_, index) => ({ email: `b${index}@example.com`, name: null })) }, "metadata"));
+  assert.deepEqual([many.bcc_recipients.length, many.recipients_truncated], [50, true]);
+  const deferred = lib.gmDraftOut(session, draft, "full", { left: 100000 }, false);
+  assert.deepEqual([deferred.plaintext_body, deferred.subject], [undefined, "S"]);
 });
 
 test("labels are read from and written to the web client's record layout", () => {
