@@ -49,7 +49,8 @@ export function mailbox() {
     threads: new Map(),
     requests: [], writes: [],
     // Test knobs.
-    acknowledge: 0, echo: true, applyWrites: true, failWrite: false, status: 200, syncStatus: null, conversationLookup: true
+    acknowledge: 0, ackEntry: undefined, echo: true, echoLabels: true, applyWrites: true, failWrite: false, writeBody: null, failReadsAfterWrite: false,
+    status: 200, syncStatus: null, signInRedirect: false, conversationLookup: true, downloadStatus: 200, downloadUrl: "https://mail-attachment.googleusercontent.com/attachment/u/0/"
   };
   box.add = item => { box.threads.set(item.sync_id, item); return item; };
   box.message = id => [...box.threads.values()].flatMap(t => t.messages.map(m => ({ thread: t, message: m }))).find(found => hex(found.message.decimal) === id || found.message.sync_id === id);
@@ -59,8 +60,8 @@ export const filter = (id, text, criteria, actions = {}) => sparse(17, { 0: id, 
 
 // --- wire shapes -------------------------------------------------------------------------------------------------
 const attachmentWire = attachment => [1, attachment.part, 1, [0, "https://mail.google.com/mail/?ui=2&fabricated=1", attachment.filename, attachment.mime, attachment.size || 10, []]];
-const listMessage = m => sparse(90, { 0: m.sync_id, 1: m.from, 6: m.date, 9: m.snippet, 10: [...m.labels], 17: m.date + 5, ...(m.sync_id.startsWith("msg-a:") ? { 47: m.decimal } : { 55: hex(m.decimal) }) });
-const listThread = (t, version) => [sparse(25, { 0: t.subject, 1: t.messages.at(-1).snippet, 2: t.messages.at(-1).date, 3: t.sync_id, 4: t.messages.map(listMessage), ...(t.sync_id.startsWith("thread-a:") ? { 17: t.decimal } : { 19: hex(t.decimal) }) }), version];
+const listMessage = (m, withLabels = true) => sparse(90, { 0: m.sync_id, 1: m.from, 6: m.date, 9: m.snippet, 10: withLabels ? [...m.labels] : null, 17: m.date + 5, ...(m.sync_id.startsWith("msg-a:") ? { 47: m.decimal } : { 55: hex(m.decimal) }) });
+const listThread = (t, version, withLabels = true) => [sparse(25, { 0: t.subject, 1: t.messages.at(-1).snippet, 2: t.messages.at(-1).date, 3: t.sync_id, 4: t.messages.map(m => listMessage(m, withLabels)), ...(t.sync_id.startsWith("thread-a:") ? { 17: t.decimal } : { 19: hex(t.decimal) }) }), version];
 const detailThread = (t, version) => [
   t.sync_id,
   [sparse(21, { 0: t.sync_id, 1: t.subject, 2: t.messages.at(-1).snippet, 3: t.messages.at(-1).date, 13: t.decimal, ...(t.sync_id.startsWith("thread-f:") ? { 15: hex(t.decimal) } : {}) }),
@@ -69,23 +70,27 @@ const detailThread = (t, version) => [
   null, version
 ];
 
-// A small subset of Gmail search, enough for the queries the tools build and the tests type.
+// A small subset of Gmail search, enough for the queries the tools build and the tests type. Like Gmail it matches
+// conversations and names one matching message of each (the latest).
 function search(box, query) {
   const terms = query.replace(/[()]/g, " ").split(/\s+/).filter(Boolean);
-  const anywhere = terms.includes("in:anywhere");
-  return [...box.threads.values()].filter(t => t.messages.some(m => {
+  const anywhere = terms.includes("in:anywhere") || terms.includes("in:trash") || terms.includes("in:spam");
+  const matches = m => {
     if (!anywhere && (m.labels.includes("^k") || m.labels.includes("^s"))) return false;
     return terms.every(term => {
       if (term === "in:anywhere") return true;
+      if (term === "in:spam") return m.labels.includes("^s");
+      if (term === "in:trash") return m.labels.includes("^k");
       if (term === "-in:spam") return !m.labels.includes("^s");
       if (term === "-in:trash") return !m.labels.includes("^k");
       if (term === "in:^r") return m.labels.includes("^r");
       if (/^-in:\^/.test(term)) return !m.labels.includes(term.slice(4));
       if (term.startsWith("subject:")) return m.subject.toLowerCase().includes(term.slice(8).toLowerCase());
-      if (term.startsWith("rfc822msgid:")) return m.header === `<${term.slice(12)}>`;
       return (m.subject + " " + m.snippet).toLowerCase().includes(term.toLowerCase());
     });
-  })).sort((a, b) => b.messages.at(-1).date - a.messages.at(-1).date);
+  };
+  return [...box.threads.values()].map(t => ({ thread: t, matched: t.messages.filter(matches).at(-1) })).filter(found => found.matched)
+    .sort((a, b) => b.thread.messages.at(-1).date - a.thread.messages.at(-1).date);
 }
 
 function sync(box, endpoint, body, context) {
@@ -97,7 +102,8 @@ function sync(box, endpoint, body, context) {
     const found = search(box, query);
     const page = found.slice(offset, offset + size);
     const more = offset + size < found.length;
-    return sparse(20, { 0: 0, 3: more ? 1 : 0, 4: box.version, 11: [offset + 1, offset + page.length], 13: sparse(10, { 4: query, ...(more ? { 8: "cursor-" + (offset + size) } : {}), 9: "refresh-token" }), 19: [[2, page.map(t => listThread(t, box.version))]] });
+    return sparse(20, { 0: 0, 3: more ? 1 : 0, 4: box.version, 11: [offset + 1, offset + page.length], 13: sparse(10, { 4: query, ...(more ? { 8: "cursor-" + (offset + size) } : {}), 9: "refresh-token" }),
+      19: [[2, page.map(found => listThread(found.thread, box.version)), 0, [page.map(found => found.matched.snippet), page.map(found => [[found.matched.sync_id]])]]] });
   }
   if (endpoint === "fd") {
     const ids = body[0].map(entry => entry[0]);
@@ -113,6 +119,7 @@ function sync(box, endpoint, body, context) {
   const operation = Array.isArray(body[1]) ? body[1][0][0] : null;
   if (!operation) return [null, null, null, [box.version]];
   box.writes.push(JSON.parse(JSON.stringify(operation)));
+  if (box.ackEntry !== undefined) return [[[box.ackEntry]], [0, null, null, null, [], null, 0, box.version], null, [box.version]];
   if (box.acknowledge !== 0) return [[[[operation[0], box.acknowledge, null, box.version]]], [0, null, null, null, [], null, 0, box.version], null, [box.version]];
   box.version += 10;
   if (Array.isArray(operation[1])) {
@@ -127,7 +134,7 @@ function sync(box, endpoint, body, context) {
         if ((remove || []).some(label => label.startsWith("^smartlabel_")) && !m.labels.some(label => label.startsWith("^smartlabel_"))) m.labels.push("^smartlabel_personal");
       }
     }
-    const echoed = target && box.echo ? [[[threadId, null, [null, null, null, null, null, null, listThread(target, box.version)]]]] : null;
+    const echoed = target && box.echo ? [[[threadId, null, [null, null, null, null, null, null, listThread(target, box.version, box.echoLabels)]]]] : null;
     return [[[[operation[0], 0, null, box.version]]], [0, null, null, null, [], echoed, 0, box.version], null, [box.version]];
   }
   const [labelId, change] = operation[3];
@@ -164,7 +171,8 @@ function page(box, url) {
   }
   if (view === "att") {
     const found = [...box.threads.values()].flatMap(t => t.messages).find(m => hex(m.decimal) === url.searchParams.get("th"));
-    return found ? { status: 200, text: found.raw } : { status: 404, text: "" };
+    // Gmail answers the download with a redirect to its download host; a followed fetch ends up there.
+    return found && box.downloadStatus === 200 ? { status: 200, text: found.raw, url: box.downloadUrl } : { status: found ? box.downloadStatus : 404, text: "", url: box.downloadUrl };
   }
   return { status: 404, text: "" };
 }
@@ -179,11 +187,14 @@ export async function run(name, input, box, { origin = ORIGIN, signedIn = true, 
     const method = options.method || "GET";
     let body = null;
     try { body = options.body ? JSON.parse(options.body) : null; } catch { body = options.body; }
-    const record = { method, path: url.pathname, search: url.search, body, headers: options.headers || {} };
+    const record = { method, path: url.pathname, search: url.search, body, headers: options.headers || {}, mode: options.mode, redirect: options.redirect, credentials: options.credentials };
     box.requests.push(record);
-    const respond = (status, text, finalUrl = url.href) => ({ status, url: finalUrl, text: async () => text });
+    const respond = (status, text, finalUrl = url.href) => ({ status, type: "basic", url: finalUrl, text: async () => text });
+    // With redirect: "manual" a redirect is not followed: the caller only learns that there was one.
+    if (box.signInRedirect) return options.redirect === "manual" ? { status: 0, type: "opaqueredirect", url: "", text: async () => "" } : respond(200, "<html>Sign in</html>", "https://accounts.google.com/ServiceLogin");
     if (box.status !== 200) return respond(box.status, "denied");
     const syncMatch = /^\/sync(\/u\/\d+)\/i\/(s|bv|fd)$/.exec(url.pathname);
+    const written = box.writes.length > 0;
     if (syncMatch) {
       if (syncMatch[1] !== box.userPath || record.headers["X-Framework-Xsrf-Token"] !== box.xsrf || record.headers["X-Google-BTD"] !== "1") return respond(401, "unauthorized");
       const context = JSON.parse(record.headers["X-Gmail-BTAI"]);
@@ -191,11 +202,13 @@ export async function run(name, input, box, { origin = ORIGIN, signedIn = true, 
       const write = syncMatch[2] === "s" && Array.isArray(body) && Array.isArray(body[1]);
       if (write && box.failWrite) throw new TypeError("Failed to fetch");
       if (box.syncStatus && write) return respond(box.syncStatus, "error");
-      return respond(200, JSON.stringify(sync(box, syncMatch[2], body, context)));
+      if (!write && written && box.failReadsAfterWrite) throw new TypeError("Failed to fetch");
+      const answer = JSON.stringify(sync(box, syncMatch[2], body, context));
+      return respond(200, write && box.writeBody !== null ? box.writeBody : answer);
     }
     if (url.pathname === `/mail${box.userPath}/` || url.pathname === `/mail${box.userPath}`) {
       const answer = page(box, url);
-      return respond(answer.status, answer.text);
+      return respond(answer.status, answer.text, answer.url);
     }
     return respond(404, "not found");
   };

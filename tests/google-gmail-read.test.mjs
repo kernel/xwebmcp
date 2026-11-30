@@ -180,12 +180,66 @@ test("search_threads views control how much of each thread is read and returned"
 test("search_threads reaches Trash only on request and never Spam", async () => {
   const box = seeded();
   assert.deepEqual(ok("search_threads", await run("search_threads", { query: "newsletter" }, box)).threads, []);
+  assert.equal(box.requests[0].body[0][3], "(newsletter) -in:spam", "every search excludes Spam");
   const withTrash = ok("search_threads", await run("search_threads", { query: "newsletter", include_trash: true }, box));
   assert.deepEqual(withTrash.threads.map(t => t.id), [hex("4000")]);
   assert.deepEqual(withTrash.threads[0].messages[0].label_ids, ["TRASH"]);
   assert.equal(box.requests.find(request => request.path.endsWith("/bv") && request.body[0][3].startsWith("in:anywhere")).body[0][3], "in:anywhere -in:spam (newsletter)");
   const everything = ok("search_threads", await run("search_threads", { include_trash: true, view: "THREAD_VIEW_IDS_ONLY" }, box));
   assert.ok(everything.threads.some(t => t.id === hex("4000")) && !everything.threads.some(t => t.id === hex("5000")));
+  // A query that names Spam or every folder still never returns Spam, in any view.
+  for (const query of ["in:anywhere", "in:spam", "in:anywhere newsletter", "in:spam OR in:anywhere"]) {
+    for (const view of ["THREAD_VIEW_IDS_ONLY", "THREAD_VIEW_MINIMAL"]) {
+      const result = ok("search_threads", await run("search_threads", { query, view }, box));
+      assert.ok(!result.threads.some(t => t.id === hex("5000")), `${query} ${view}`);
+    }
+  }
+  // Gmail's own operators reach Trash, as they do in the official tool.
+  assert.deepEqual(ok("search_threads", await run("search_threads", { query: "in:trash" }, box)).threads.map(t => t.id), [hex("4000")]);
+  assert.ok(ok("search_threads", await run("search_threads", { query: "in:anywhere", view: "THREAD_VIEW_IDS_ONLY" }, box)).threads.some(t => t.id === hex("4000")));
+});
+
+test("search_threads leaves out Spam and Trash messages inside a matching conversation", async () => {
+  const mixed = () => {
+    const box = seeded();
+    box.add(thread("8000", [
+      message("8000", { subject: "Mixed folders", labels: ["^all", "^i"] }),
+      message("8001", { subject: "Mixed folders", labels: ["^all", "^k"] }),
+      message("8002", { subject: "Mixed folders", labels: ["^all", "^s"] }),
+      message("8003", { subject: "Mixed folders", labels: ["^all", "^i"] })
+    ]));
+    return box;
+  };
+  const plain = ok("search_threads", await run("search_threads", { query: "Mixed" }, mixed())).threads[0];
+  assert.deepEqual([plain.message_count, plain.messages.map(m => m.id)], [2, [hex("8000"), hex("8003")]]);
+  const summary = ok("search_threads", await run("search_threads", { query: "Mixed", view: "THREAD_VIEW_SUMMARY" }, mixed())).threads[0];
+  assert.deepEqual(summary.messages.map(m => m.id), [hex("8003")]);
+  // Reaching Trash shows the trashed message; nothing shows the Spam one.
+  for (const input of [{ query: "Mixed", include_trash: true }, { query: "in:anywhere Mixed" }, { query: "Mixed (in:trash)" }]) {
+    const reached = ok("search_threads", await run("search_threads", input, mixed())).threads[0];
+    assert.deepEqual([reached.message_count, reached.messages.map(m => m.id)], [3, [hex("8000"), hex("8001"), hex("8003")]], JSON.stringify(input));
+  }
+  // "-in:trash" in the query is not a way into Trash.
+  assert.equal(ok("search_threads", await run("search_threads", { query: "Mixed -in:trash" }, mixed())).threads[0].message_count, 2);
+  // A conversation whose only matching mail is hidden is not returned in the views that show messages.
+  const hidden = seeded();
+  hidden.add(thread("8100", [message("8100", { subject: "Only spam and drafts", labels: ["^all", "^s"] }), message("8101", { sync_id: "msg-a:r-9000000000000000009", subject: "Only spam and drafts", labels: ["^all", "^r"] })]));
+  assert.deepEqual(ok("search_threads", await run("search_threads", { query: "Only" }, hidden)).threads, []);
+});
+
+test("search_threads keeps a large page within the output limit and says what it left out", async () => {
+  const box = mailbox();
+  const crowd = Array.from({ length: 120 }, (_, index) => [1, `recipient-${index}@example.com`, `Recipient "Number" ${index}\\`]);
+  for (let index = 0; index < 50; index++) box.add(thread(String(20000 + index * 10), Array.from({ length: 5 }, (_, part) => message(String(20000 + index * 10 + part), { subject: "Crowded " + index, to: crowd, cc: crowd }))));
+  const result = ok("search_threads", await run("search_threads", { query: "Crowded", page_size: 50 }, box));
+  assert.equal(result.threads.length, 50);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) < 240 * 1024, "the serialized result stays under the runtime's output limit");
+  const kept = result.threads.filter(t => t.messages), omitted = result.threads.filter(t => t.messages_omitted);
+  assert.ok(kept.length > 0 && omitted.length > 0 && kept.length + omitted.length === 50);
+  assert.deepEqual(Object.keys(omitted[0]).sort(), ["id", "message_count", "messages_omitted", "view_url"]);
+  assert.deepEqual([kept[0].messages[0].to_recipients.length, kept[0].messages[0].recipients_truncated], [100, true]);
+  // Every thread is still named, in order, so nothing is silently lost.
+  assert.equal(result.threads.findIndex(t => t.messages_omitted), kept.length);
 });
 
 test("search_threads pages with a token bound to its query", async () => {
@@ -244,7 +298,25 @@ test("get_thread bounds long threads and says which bodies were cut", async () =
   const result = ok("get_thread", await run("get_thread", { thread_id: hex("7000") }, box));
   assert.deepEqual(result.messages.map(m => m.body_truncated), [undefined, undefined, true, true]);
   assert.equal(result.messages[3].plaintext_body, "");
+  assert.equal(result.omitted_message_ids, undefined);
   assert.ok(Buffer.byteLength(JSON.stringify(result)) < 240 * 1024, "the result stays under the runtime's output limit");
+  // Text that grows when serialized (quotes, backslashes, line breaks) is bounded by its serialized size.
+  const escaped = mailbox();
+  escaped.add(thread("7100", Array.from({ length: 3 }, (_, index) => message(String(7100 + index), { html: "<pre>" + "\\\"".repeat(60000) + "</pre>" }))));
+  for (const message_format of ["PLAIN_TEXT", "FULL_CONTENT"]) {
+    const heavy = ok("get_thread", await run("get_thread", { thread_id: hex("7100"), message_format }, escaped));
+    assert.ok(Buffer.byteLength(JSON.stringify(heavy)) < 240 * 1024, message_format);
+    assert.equal(heavy.messages.at(-1).body_truncated, true);
+  }
+  // A thread too long even for its metadata names the messages it left out.
+  const endless = mailbox();
+  const crowd = Array.from({ length: 100 }, (_, index) => [1, `recipient-${index}@example.com`, "Recipient " + index]);
+  endless.add(thread("30000", Array.from({ length: 60 }, (_, index) => message(String(30000 + index), { to: crowd, cc: crowd }))));
+  const long = ok("get_thread", await run("get_thread", { thread_id: hex("30000"), message_format: "METADATA_ONLY" }, endless));
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) < 240 * 1024);
+  assert.equal(long.message_count, 60);
+  assert.ok(long.messages.length > 0 && long.messages.length < 60);
+  assert.deepEqual(long.omitted_message_ids, Array.from({ length: 60 - long.messages.length }, (_, index) => hex(String(30000 + long.messages.length + index))));
 });
 
 test("get_message reads one message, including replies deep in a thread, and refuses drafts", async () => {
@@ -262,18 +334,36 @@ test("get_message reads one message, including replies deep in a thread, and ref
   failed("get_message", await run("get_message", { message_id: hex("1000"), message_format: "EVERYTHING" }, box), "invalid_input");
 });
 
-test("get_message RAW returns the message source Gmail offers for download", async () => {
+test("get_message RAW returns the message source Gmail offers for download, or nothing", async () => {
   const box = seeded();
   const raw = ok("get_message", await run("get_message", { message_id: hex("1001"), message_format: "RAW" }, box));
   assert.equal(raw.raw, "Message-ID: <1001@mail.example.com>\r\nSubject: Fabricated subject\r\n\r\nHello there");
   assert.deepEqual([raw.size_estimate, raw.raw_truncated, raw.plaintext_body, raw.subject], [raw.raw.length, undefined, undefined, undefined]);
   assert.deepEqual(raw.label_ids, ["SENT"]);
-  const gets = box.requests.filter(request => request.method === "GET").map(request => new URLSearchParams(request.search));
-  assert.deepEqual(gets.map(params => [params.get("view"), params.get("permmsgid") || params.get("th")]), [["cv", hex("1001")], ["om", "msg-f:1001"], ["att", hex("1001")]]);
+  const gets = box.requests.filter(request => request.method === "GET");
+  assert.deepEqual(gets.map(request => new URLSearchParams(request.search)).map(params => [params.get("view"), params.get("permmsgid") || params.get("th")]), [["cv", hex("1001")], ["om", "msg-f:1001"], ["att", hex("1001")]]);
+  // Only the download itself may follow Gmail's redirect to its download host; everything else stays put.
+  assert.deepEqual(gets.map(request => [request.mode, request.redirect]), [["same-origin", "manual"], ["same-origin", "manual"], ["cors", "follow"]]);
+  assert.ok(box.requests.filter(request => request.method === "POST").every(request => request.mode === "same-origin" && request.redirect === "manual"));
   const big = seeded();
   big.message(hex("1000")).message.raw = "X".repeat(400000);
   const cut = ok("get_message", await run("get_message", { message_id: hex("1000"), message_format: "RAW" }, big));
-  assert.deepEqual([cut.raw_truncated, cut.size_estimate, cut.raw.length], [true, 400000, 170000]);
+  assert.deepEqual([cut.raw_truncated, cut.size_estimate], [true, 400000]);
+  assert.ok(cut.raw.length > 150000 && Buffer.byteLength(JSON.stringify(cut)) < 240 * 1024);
+  // A source full of characters that double when serialized is cut by its serialized size.
+  const escaped = seeded();
+  escaped.message(hex("1000")).message.raw = "\\\r\n".repeat(130000);
+  const heavy = ok("get_message", await run("get_message", { message_id: hex("1000"), message_format: "RAW" }, escaped));
+  assert.ok(heavy.raw_truncated && Buffer.byteLength(JSON.stringify(heavy)) < 240 * 1024);
+  // The Show original page only shows an abridged rendition: when the download is not served, RAW fails
+  // instead of passing that rendition off as the source.
+  for (const prepare of [candidate => { candidate.downloadStatus = 404; }, candidate => { candidate.downloadStatus = 500; }, candidate => { candidate.downloadUrl = "https://elsewhere.example.com/attachment"; }]) {
+    const unavailable = seeded();
+    prepare(unavailable);
+    failed("get_message", await run("get_message", { message_id: hex("1001"), message_format: "RAW" }, unavailable), "site_error", /raw source is unavailable/);
+    failed("get_draft", await run("get_draft", { draft_id: "r-9000000000000000004", message_format: "RAW" }, unavailable), "site_error", /raw source is unavailable/);
+    assert.equal(ok("get_message", await run("get_message", { message_id: hex("1001") }, unavailable)).plaintext_body, "Hello there\nsecond line", "the other formats still work");
+  }
 });
 
 test("list_drafts lists draft messages only, with full text on request", async () => {
@@ -294,6 +384,52 @@ test("list_drafts lists draft messages only, with full text on request", async (
   assert.deepEqual([next.drafts.map(d => d.id), next.next_page_token], [["r-9000000000000000001"], undefined]);
   failed("list_drafts", await run("list_drafts", { query: "x", page_token: paged.next_page_token }, box), "invalid_input", /different query/);
   failed("list_drafts", await run("list_drafts", { view: "DRAFT_VIEW_EVERYTHING" }, box), "invalid_input");
+  failed("search_threads", await run("search_threads", { query: "x", page_token: "0.zz.3." }, box), "invalid_input", /page_token/);
+});
+
+test("list_drafts counts drafts, not conversations, and never passes a sibling draft off as a match", async () => {
+  // One conversation holding three drafts, and one ordinary draft.
+  const several = () => {
+    const box = mailbox();
+    box.add(thread("9000", [
+      message("9000", { subject: "Thread with drafts", labels: ["^all", "^i"] }),
+      message("9001", { sync_id: "msg-a:r-9100000000000000001", subject: "Reply about budget", snippet: "alpha", labels: ["^all", "^r"] }),
+      message("9002", { sync_id: "msg-a:r-9100000000000000002", subject: "Reply about travel", snippet: "beta", labels: ["^all", "^r"] }),
+      message("9003", { sync_id: "msg-a:r-9100000000000000003", subject: "Reply about budget again", snippet: "gamma", labels: ["^all", "^r"] })
+    ]));
+    box.add(thread("9500", [message("9501", { sync_id: "msg-a:r-9100000000000000009", subject: "Lone draft", labels: ["^all", "^r"] })], { sync_id: "thread-a:r-9100000000000000010" }));
+    return box;
+  };
+  // Without a query every draft is a result: four drafts, two per page, even though Gmail pages by conversation.
+  const box = several();
+  const first = ok("list_drafts", await run("list_drafts", { page_size: 2 }, box));
+  assert.deepEqual(first.drafts.map(d => d.id), ["r-9100000000000000009", "r-9100000000000000001"]);
+  assert.equal(first.unverified_sibling_draft_ids, undefined);
+  const second = ok("list_drafts", await run("list_drafts", { page_size: 2, page_token: first.next_page_token }, box));
+  assert.deepEqual([second.drafts.map(d => d.id), second.next_page_token], [["r-9100000000000000002", "r-9100000000000000003"], undefined]);
+  // page_size 1 walks all four, one at a time, with no duplicates.
+  const seen = [];
+  for (let token, guard = 0; guard < 10; guard++) {
+    const page = ok("list_drafts", await run("list_drafts", { page_size: 1, ...(token ? { page_token: token } : {}) }, box));
+    assert.ok(page.drafts.length <= 1);
+    seen.push(...page.drafts.map(d => d.id));
+    token = page.next_page_token;
+    if (!token) break;
+  }
+  assert.deepEqual(seen, ["r-9100000000000000009", "r-9100000000000000001", "r-9100000000000000002", "r-9100000000000000003"]);
+  // With a query, Gmail names one matching draft of the conversation; its siblings are reported apart, not as matches.
+  const travel = ok("list_drafts", await run("list_drafts", { query: "travel", view: "DRAFT_VIEW_FULL" }, several()));
+  assert.deepEqual(travel.drafts.map(d => [d.id, d.subject]), [["r-9100000000000000002", "Reply about travel"]]);
+  assert.deepEqual(travel.unverified_sibling_draft_ids, ["r-9100000000000000001", "r-9100000000000000003"]);
+  const budget = ok("list_drafts", await run("list_drafts", { query: "budget" }, several()));
+  assert.deepEqual([budget.drafts.map(d => d.id), budget.unverified_sibling_draft_ids], [["r-9100000000000000003"], ["r-9100000000000000001", "r-9100000000000000002"]]);
+  // A conversation's only draft needs no naming.
+  const lone = ok("list_drafts", await run("list_drafts", { query: "Lone" }, several()));
+  assert.deepEqual([lone.drafts.map(d => d.id), lone.unverified_sibling_draft_ids], [["r-9100000000000000009"], undefined]);
+  // Drafts the Drafts folder itself would not list are not results.
+  const folder = several();
+  folder.message("msg-a:r-9100000000000000002").message.labels.push("^cr");
+  assert.deepEqual(ok("list_drafts", await run("list_drafts", {}, folder)).drafts.map(d => d.id), ["r-9100000000000000009", "r-9100000000000000001", "r-9100000000000000003"]);
 });
 
 test("get_draft reads a draft by draft id or message id and refuses other mail", async () => {

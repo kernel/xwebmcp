@@ -5,7 +5,7 @@ import { librarySource } from "./google-gmail-page.mjs";
 
 // The snippet is plain page JavaScript; evaluate it once and hand back the pieces under test.
 const NAMES = ["gmInput", "gmHexToDecimal", "gmDecimalToHex", "gmApiId", "gmLabelToApi", "gmLabelToInternal", "gmLabelIds", "gmLabelChange", "gmSession", "gmHtmlToText", "gmDecodeEntities", "gmDate", "gmClip",
-  "gmNextPageToken", "gmReadPageToken", "gmViewUrl", "gmListThread", "gmDetailThread", "gmMessageOut", "gmDraftOut", "gmDraftId", "gmLabelOut", "gmLabelWire", "gmApplyLabelSettings", "gmColorInput", "gmLabelName",
+  "gmPageToken", "gmReadPageToken", "gmViewUrl", "gmListThread", "gmDetailThread", "gmMessageOut", "gmBodyOut", "gmDraftOut", "gmDraftId", "gmBytes", "gmHas", "gmIsDraft", "gmLabelOut", "gmLabelWire", "gmApplyLabelSettings", "gmColorInput", "gmLabelName",
   "gmNewLabelWire", "gmFilterOut", "gmFailure", "GM_COLOR_PRESETS", "GM_SYSTEM_LABELS", "GM_SNAPSHOT_CAPABILITIES", "GM_RESERVED_LABEL_NAMES"];
 const load = (page = {}) => runInNewContext(`${librarySource}\n({ ${NAMES.join(", ")} })`, {
   location: { origin: "https://mail.google.com" }, document: { scripts: [] }, window: {}, crypto: globalThis.crypto, btoa: globalThis.btoa, TextEncoder, JSON, BigInt, ...page
@@ -61,7 +61,7 @@ test("trash and spam send exactly what Gmail's Delete and Report spam buttons se
 
 test("leaving Trash or Spam never puts mail back in the Inbox", () => {
   const untrash = plain(lib.gmLabelChange([], ["TRASH"]));
-  assert.deepEqual(untrash, { add: [], remove: ["^k"], present: [], absent: ["^k"], user_labels: [] });
+  assert.deepEqual(untrash, { add: [], remove: ["^k"], present: [], absent: ["^k"], adds: [], removes: ["^k"], user_labels: [] });
   const unspam = plain(lib.gmLabelChange([], ["SPAM"]));
   assert.ok(!unspam.add.includes("^i"));
   assert.deepEqual(unspam.add, ["^lmsc"]);
@@ -72,7 +72,7 @@ test("leaving Trash or Spam never puts mail back in the Inbox", () => {
 test("ordinary labels follow Gmail's own buttons", () => {
   assert.deepEqual(plain(lib.gmLabelChange(["STARRED"], [])).add, ["^t", "^ss_sy"]);
   assert.ok(plain(lib.gmLabelChange([], ["STARRED"])).remove.includes("^ss_sy"));
-  assert.deepEqual(plain(lib.gmLabelChange(["UNREAD"], [])), { add: ["^u"], remove: [], present: ["^u"], absent: [], user_labels: [] });
+  assert.deepEqual(plain(lib.gmLabelChange(["UNREAD"], [])), { add: ["^u"], remove: [], present: ["^u"], absent: [], adds: ["^u"], removes: [], user_labels: [] });
   assert.deepEqual(plain(lib.gmLabelChange([], ["UNREAD"])).remove, ["^u", "^us"]);
   const toInbox = plain(lib.gmLabelChange(["INBOX"], []));
   assert.deepEqual([toInbox.add, toInbox.remove], [["^i"], ["^a"]]);
@@ -82,7 +82,7 @@ test("ordinary labels follow Gmail's own buttons", () => {
   assert.deepEqual(plain(lib.gmLabelChange(["IMPORTANT"], [])).add, ["^io_im", "^imi"]);
   assert.deepEqual(plain(lib.gmLabelChange([], ["IMPORTANT"])).add, ["^imn"]);
   const user = plain(lib.gmLabelChange(["Label_5"], ["Label_6"]));
-  assert.deepEqual(user, { add: ["^x_5"], remove: ["^x_6"], present: ["^x_5"], absent: ["^x_6"], user_labels: ["^x_5", "^x_6"] });
+  assert.deepEqual(user, { add: ["^x_5"], remove: ["^x_6"], present: ["^x_5"], absent: ["^x_6"], adds: ["^x_5"], removes: ["^x_6"], user_labels: ["^x_5", "^x_6"] });
 });
 
 test("adding a category removes the other four; removing one only removes it", () => {
@@ -93,6 +93,17 @@ test("adding a category removes the other four; removing one only removes it", (
   // Moving between two categories in one call keeps the added one.
   const move = plain(lib.gmLabelChange(["CATEGORY_UPDATES"], ["CATEGORY_SOCIAL"]));
   assert.ok(move.add.includes("^smartlabel_notification") && !move.remove.includes("^smartlabel_notification") && move.remove.includes("^smartlabel_social"));
+});
+
+test("a message has one category: two cannot be added, and removing Primary alone is no change", () => {
+  stops(() => lib.gmLabelChange(["CATEGORY_SOCIAL", "CATEGORY_UPDATES"], []), "invalid_input", /Only one CATEGORY_ label/);
+  // Mail without another category is in Primary, so there is nothing to send or to wait for.
+  assert.deepEqual(plain(lib.gmLabelChange([], ["CATEGORY_PERSONAL"])), { add: [], remove: [], present: [], absent: [], adds: [], removes: [], user_labels: [] });
+  const withOther = plain(lib.gmLabelChange([], ["CATEGORY_PERSONAL", "UNREAD"]));
+  assert.deepEqual([withOther.removes, withOther.absent], [["^u"], ["^u"]]);
+  // Leaving Primary for another category is a real move.
+  const leave = plain(lib.gmLabelChange(["CATEGORY_FORUMS"], ["CATEGORY_PERSONAL"]));
+  assert.deepEqual([leave.add, leave.absent, leave.remove.includes("^smartlabel_personal")], [["^smartlabel_group"], ["^smartlabel_personal"], true]);
 });
 
 test("a combined change keeps every added label out of the removals", () => {
@@ -130,6 +141,7 @@ test("input rules reject what the schemas reject", () => {
   stops(() => lib.gmInput({ ...ok, color: [] }, rules), "invalid_input", /color/);
   for (const id of ["r", "r--1", "R-1x", "", "draft"]) stops(() => lib.gmInput({ ...ok, draft_id: id }, rules), "invalid_input", /draft_id/);
   assert.equal(lib.gmInput({ ...ok, draft_id: "1A2B" }, rules).draft_id, "1a2b");
+  assert.equal(lib.gmInput({ ...ok, draft_id: "001A2B" }, rules).draft_id, "1a2b", "a message id given as a draft id is normalised like any message id");
   assert.equal(lib.gmInput({ ...ok, draft_id: "r8000000000000000001" }, rules).draft_id, "r8000000000000000001");
 });
 
@@ -159,29 +171,42 @@ test("message HTML becomes readable text without being parsed as a document", ()
   assert.equal(lib.gmDecodeEntities("&bogus; &#0; &#xD800; &amp;amp;"), "&bogus; &#0; &#xD800; &amp;");
 });
 
-test("dates are RFC 3339 UTC seconds; bodies are bounded in UTF-8 bytes", () => {
+test("dates are RFC 3339 UTC seconds; text is bounded by its serialized size", () => {
   assert.equal(lib.gmDate(1790000000123), "2026-09-21T14:13:20Z");
   assert.equal(lib.gmDate(null), null);
   assert.equal(lib.gmDate(0), null);
+  assert.equal(lib.gmBytes("aé\n\"\\"), 11, "quotes, UTF-8 and JSON escapes all count");
   const budget = { left: 10 };
   assert.deepEqual(plain(lib.gmClip("abcd", budget)), { text: "abcd", cut: false });
   assert.equal(budget.left, 6);
   const cut = lib.gmClip("é".repeat(10), budget);
-  assert.equal(cut.cut, true);
-  assert.equal(cut.text, "ééé");
-  assert.equal(budget.left, 0);
+  assert.deepEqual([cut.cut, cut.text, budget.left], [true, "ééé", 0]);
   assert.deepEqual(plain(lib.gmClip("more", budget)), { text: "", cut: true });
+  // Text that doubles when escaped is cut by what it will occupy, not by its length.
+  const escaped = lib.gmClip("\\".repeat(100) + "\n".repeat(100), { left: 150 });
+  assert.deepEqual([escaped.cut, escaped.text.length, lib.gmBytes(escaped.text) - 2], [true, 75, 150]);
+  // A cut never leaves half of a surrogate pair behind.
+  assert.equal(lib.gmClip("a😀", { left: 4 }).text, "a");
+  for (const [text, room] of [["x".repeat(5000) + "\"".repeat(5000), 7000], ["\u0001é😀\r\n".repeat(700), 3333], ["plain", 0]]) {
+    const clipped = lib.gmClip(text, { left: room });
+    assert.ok(lib.gmBytes(clipped.text) - 2 <= room && text.startsWith(clipped.text), "fits and is a prefix");
+  }
 });
 
-test("page tokens are bound to their query", () => {
-  const token = lib.gmNextPageToken("from:a", 0, "Cursor_-abc=");
-  assert.match(token, /^1\.[0-9a-z]+\.Cursor_-abc=$/);
-  assert.deepEqual(plain(lib.gmReadPageToken(token, "from:a")), { page: 1, cursor: "Cursor_-abc=" });
-  assert.deepEqual(plain(lib.gmReadPageToken(undefined, "from:a")), { page: 0, cursor: null });
-  assert.deepEqual(plain(lib.gmReadPageToken("", "from:a")), { page: 0, cursor: null });
-  assert.equal(lib.gmNextPageToken("from:a", 3, null), null);
+test("page tokens are bound to their query and can point inside a Gmail page", () => {
+  const token = lib.gmPageToken("from:a", 1, "Cursor_-abc=");
+  assert.match(token, /^1\.[0-9a-z]+\.0\.Cursor_-abc=$/);
+  assert.deepEqual(plain(lib.gmReadPageToken(token, "from:a")), { page: 1, cursor: "Cursor_-abc=", offset: 0 });
+  assert.deepEqual(plain(lib.gmReadPageToken(undefined, "from:a")), { page: 0, cursor: null, offset: 0 });
+  assert.deepEqual(plain(lib.gmReadPageToken("", "from:a")), { page: 0, cursor: null, offset: 0 });
+  assert.equal(lib.gmPageToken("from:a", 4, null), null, "no cursor from Gmail: no further page");
+  assert.equal(lib.gmPageToken("from:a", 0, null), null, "the first page needs no token");
+  // The rest of an over-long first page: no cursor yet, only how much of it was returned.
+  assert.deepEqual(plain(lib.gmReadPageToken(lib.gmPageToken("from:a", 0, null, 20), "from:a")), { page: 0, cursor: null, offset: 20 });
+  assert.deepEqual(plain(lib.gmReadPageToken(lib.gmPageToken("from:a", 2, "c.d", 5), "from:a")), { page: 2, cursor: "c.d", offset: 5 });
   stops(() => lib.gmReadPageToken(token, "from:b"), "invalid_input", /different query/);
-  for (const bad of ["abc", "0.x.y", "1..y", "x.1.y", "1.zz."]) stops(() => lib.gmReadPageToken(bad, "from:a"), "invalid_input");
+  const sum = token.split(".")[1];
+  for (const bad of ["abc", "1." + sum + ".Cursor", "0." + sum + ".0.", "0." + sum + ".0.cursor", "0." + sum + ".3.cursor", "1." + sum + ".0.", "x." + sum + ".0.c", "1..0.c"]) stops(() => lib.gmReadPageToken(bad, "from:a"), "invalid_input", /not a token/);
 });
 
 test("view URLs carry Gmail's own conversation token", () => {
@@ -208,6 +233,10 @@ test("thread list and detail records are read by position", () => {
   assert.deepEqual(listed.messages[1].sender, { email: "b@example.com", name: null });
   assert.equal(lib.gmListThread(null), null);
   assert.equal(lib.gmListThread([[1, 2, 3]]), null);
+  // Labels Gmail did not send are unknown, not "none": nothing may be concluded from them.
+  const bare = lib.gmListThread([sparse(25, { 3: "thread-f:9", 4: [sparse(60, { 0: "msg-f:9" })] }), 1]).messages[0];
+  assert.equal(bare.labels, null);
+  assert.deepEqual([lib.gmHas(bare, "^r"), lib.gmIsDraft(bare), lib.gmHas(listed.messages[0], "^r"), lib.gmIsDraft(listed.messages[0])], [false, false, true, true]);
 
   const summary = sparse(21, { 0: "thread-f:255", 1: "Subject", 13: "255", 15: "ff" });
   const attachment = [1, "0.1", 1, [0, "https://mail.google.com/x", "report.pdf", "application/pdf", 2048, []]];
@@ -225,6 +254,7 @@ test("thread list and detail records are read by position", () => {
   assert.equal(second.id, "100");
   assert.equal(second.sender, null);
   assert.deepEqual(second.attachments.map(a => a.filename), ["report.pdf"]);
+  assert.equal(lib.gmDetailThread(["thread-f:255", [summary, [sparse(57, { 0: "msg-f:255" })]], []]).messages[0].labels, null);
   assert.equal(lib.gmDetailThread(["thread-f:1"]), null);
 });
 
@@ -243,8 +273,24 @@ test("messages are shaped per format and never exceed the body budget", () => {
   assert.deepEqual([text.plaintext_body, text.html_body, text.attachment_ids, text.body_truncated], ["Hello you", undefined, ["0.1"], undefined]);
   const full = plain(lib.gmMessageOut(session, message, "full"));
   assert.equal(full.html_body, "<p>Hello <b>you</b></p>");
-  const tight = plain(lib.gmMessageOut(session, message, "full", { left: 12 }));
+  // The message's own metadata is charged to the budget before its body.
+  const metadataSize = lib.gmBytes({ ...text, plaintext_body: undefined });
+  const tight = plain(lib.gmMessageOut(session, message, "full", { left: metadataSize + 12 }));
   assert.deepEqual([tight.plaintext_body, tight.html_body, tight.body_truncated], ["Hello you", "<p>", true]);
+  const spent = { left: 10 };
+  const starved = plain(lib.gmMessageOut(session, message, "plain", spent));
+  assert.deepEqual([starved.plaintext_body, starved.body_truncated, spent.left], ["", true, 0]);
+  // The body can be added later, once every message's metadata has been placed.
+  const later = { left: 100000 };
+  const head = lib.gmMessageOut(session, message, "plain", later, false);
+  assert.equal(head.plaintext_body, undefined);
+  assert.equal(plain(lib.gmBodyOut(head, message, "plain", later)).plaintext_body, "Hello you");
+  // Recipient lists are bounded and say so.
+  const crowd = Array.from({ length: 150 }, (_, index) => ({ email: `r${index}@example.com`, name: "R" + index }));
+  const crowded = plain(lib.gmMessageOut(session, { ...message, to: crowd, cc: [], bcc: [] }, "metadata"));
+  assert.deepEqual([crowded.to_recipients.length, crowded.recipients_truncated, crowded.address_display_names.length], [100, true, 101]);
+  assert.equal(metadata.recipients_truncated, undefined);
+  assert.deepEqual(plain(lib.gmMessageOut(session, { ...message, labels: null }, "metadata")).label_ids, []);
   const noBody = plain(lib.gmMessageOut(session, { ...message, html: null, sender: null, date_ms: null, internal_ms: null }, "full"));
   assert.deepEqual([noBody.plaintext_body, noBody.sender, noBody.date, noBody.internal_date], [undefined, "", undefined, undefined]);
 });
@@ -261,6 +307,8 @@ test("drafts are shaped with their draft id, message id and format", () => {
   assert.equal(plain(lib.gmDraftOut(session, draft, "plain")).plaintext_body, "Body");
   assert.equal(plain(lib.gmDraftOut(session, draft, "full")).html_body, "<div>Body</div>");
   assert.equal(plain(lib.gmDraftOut(session, draft, "full", { left: 2 })).body_truncated, true);
+  const many = plain(lib.gmDraftOut(session, { ...draft, bcc: Array.from({ length: 101 }, (_, index) => ({ email: `b${index}@example.com`, name: null })) }, "metadata"));
+  assert.deepEqual([many.bcc_recipients.length, many.recipients_truncated], [100, true]);
 });
 
 test("labels are read from and written to the web client's record layout", () => {
@@ -317,16 +365,29 @@ test("filters translate only the encodings seen live and flag the rest", () => {
   const record = (criteria, actions = {}) => { const out = new Array(17).fill(null); Object.assign(out, { 0: "1700000000001", 1: "text", 2: criteria, 3: 0, 4: 0, 6: 0, 7: 0, 16: "1700000000001", ...actions }); return out; };
   assert.deepEqual(plain(lib.gmFilterOut(record(["news@example.com", null, "Weekly digest", null, null, 0, null, 0], { 3: 1, 6: 1 }))),
     { id: "1700000000001", criteria: { from: "news@example.com", subject: "Weekly digest" }, action: { add_label_ids: [], remove_label_ids: ["UNREAD", "INBOX"] }, has_unmapped_fields: false });
-  assert.deepEqual(plain(lib.gmFilterOut(record([null, "list@example.com", null, "from:(a@example.com OR b@example.com)", "promo sale OR deal", 1, null, 0], { 7: 1 }))),
-    { id: "1700000000001", criteria: { to: "list@example.com", query: "from:(a@example.com OR b@example.com)", does_not_contain_words: ["promo", "sale", "deal"], has_attachment: true }, action: { add_label_ids: ["TRASH"], remove_label_ids: [] }, has_unmapped_fields: false });
-  assert.deepEqual(plain(lib.gmFilterOut(record(["vip@example.com", null, null, null, "\"exact phrase\" -x", 0, null, 0], { 9: 2, 11: 1, 12: 1, 13: "^smartlabel_personal" }))),
-    { id: "1700000000001", criteria: { from: "vip@example.com", does_not_contain_words: ["\"exact phrase\" -x"] }, action: { add_label_ids: ["IMPORTANT", "CATEGORY_PERSONAL"], remove_label_ids: ["SPAM"] }, has_unmapped_fields: false });
+  assert.deepEqual(plain(lib.gmFilterOut(record(["vip@example.com", null, null, null, null, 0, null, 0], { 9: 2, 11: 1, 12: 1, 13: "^smartlabel_personal" }))),
+    { id: "1700000000001", criteria: { from: "vip@example.com" }, action: { add_label_ids: ["IMPORTANT", "CATEGORY_PERSONAL"], remove_label_ids: ["SPAM"] }, has_unmapped_fields: false });
   // A label id in an action slot is the label the filter applies.
   assert.deepEqual(plain(lib.gmFilterOut(record(["a@example.com"], { 5: "^x_12" }))).action, { add_label_ids: ["Label_12"], remove_label_ids: [] });
   // Anything not seen live is flagged instead of guessed.
   for (const unknown of [{ 4: 1 }, { 8: "forward@example.com" }, { 9: 1 }, { 11: 1 }, { 12: 1, 13: "^smartlabel_social" }, { 13: "^unknown" }, { 14: 1 }, { 15: "x" }]) assert.equal(lib.gmFilterOut(record(["a@example.com"], unknown)).has_unmapped_fields, true, JSON.stringify(unknown));
   assert.equal(lib.gmFilterOut(record(["a@example.com", null, null, null, null, 0, 5, 1])).has_unmapped_fields, true);
   assert.deepEqual(plain(lib.gmFilterOut(record(null))), { id: "1700000000001", criteria: {}, action: { add_label_ids: [], remove_label_ids: [] }, has_unmapped_fields: false });
+});
+
+test("a filter's word rules are reported without changing what they match", () => {
+  const criteria = (has, hasNot) => { const out = new Array(17).fill(null); Object.assign(out, { 0: "1", 2: [null, null, null, has, hasNot, 0, null, 0] }); return plain(lib.gmFilterOut(out)).criteria; };
+  assert.deepEqual(criteria("from:(a@example.com OR b@example.com) has:attachment", null), { query: "from:(a@example.com OR b@example.com) has:attachment" });
+  // One plain word on its own is the only "doesn't have" a word list states exactly.
+  assert.deepEqual(criteria(null, " unsubscribe "), { does_not_contain_words: ["unsubscribe"] });
+  // Several words, operators or phrases stay one Gmail query: splitting them would change the rule.
+  assert.deepEqual(criteria(null, "promo sale OR deal"), { query: "-(promo sale OR deal)" });
+  assert.deepEqual(criteria(null, "\"exact phrase\""), { query: "-(\"exact phrase\")" });
+  assert.deepEqual(criteria(null, "from:x@example.com"), { query: "-(from:x@example.com)" });
+  assert.deepEqual(criteria(null, "-minus"), { query: "-(-minus)" });
+  // query and does_not_contain_words are never both present.
+  assert.deepEqual(criteria("invoice OR receipt", "draft"), { query: "(invoice OR receipt) -(draft)" });
+  assert.deepEqual(criteria("", "  "), {});
 });
 
 test("failures become the tools' error shape", () => {

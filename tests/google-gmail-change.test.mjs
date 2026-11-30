@@ -20,8 +20,9 @@ function seeded() {
   return box;
 }
 const labelsOf = (box, id) => box.message(id).message.labels;
-// The one label change a call sent: [thread reference, add, remove, message references].
-const sent = box => { assert.equal(box.writes.length, 1, "exactly one change is sent"); const [, [reference, payload]] = box.writes[0]; return { number: box.writes[0][0], reference, add: payload[6][0], remove: payload[6][1], targets: payload[6][2], payload }; };
+// A label change a call sent: [thread reference, add, remove, message references].
+const change = write => { const [number, [reference, payload]] = write; return { number, reference, add: payload[6][0], remove: payload[6][1], targets: payload[6][2], payload }; };
+const sent = box => { assert.equal(box.writes.length, 1, "exactly one change is sent"); return change(box.writes[0]); };
 
 test("trash_message sends Gmail's Delete change for that one message and confirms it", async () => {
   const box = seeded();
@@ -139,9 +140,13 @@ test("unlabel tools remove labels, allow TRASH and refuse SPAM", async () => {
   const box = seeded();
   const read = ok("unlabel_thread", await run("unlabel_thread", { thread_id: hex("1000"), label_ids: ["UNREAD", "INBOX"] }, box));
   assert.deepEqual(read.messages.map(m => m.label_ids), [["CATEGORY_UPDATES"], ["Label_1"], ["DRAFT"]]);
-  const change = sent(box);
-  assert.deepEqual(change.add, ["^a"], "archiving marks the mail archived, as Gmail's Archive button does");
-  assert.ok(["^u", "^us", "^i", "^iim"].every(label => change.remove.includes(label)) && !change.remove.includes("^k") && !change.remove.includes("^s"));
+  // Each message is sent only what it still shows: the unread one both removals, the read one the archive alone,
+  // and the draft, which is neither unread nor in the Inbox, nothing.
+  const [first, second] = box.writes.map(change);
+  assert.equal(box.writes.length, 2);
+  assert.deepEqual([first.targets, first.add], [["msg-f:1000"], ["^a"]], "archiving marks the mail archived, as Gmail's Archive button does");
+  assert.ok(["^u", "^us", "^i", "^iim"].every(label => first.remove.includes(label)) && !first.remove.includes("^k") && !first.remove.includes("^s"));
+  assert.deepEqual([second.targets, second.add, second.remove.includes("^i"), second.remove.includes("^u")], [["msg-f:1001"], ["^a"], true, false]);
 
   const one = seeded();
   assert.deepEqual(ok("unlabel_message", await run("unlabel_message", { message_id: hex("1001"), label_ids: ["Label_1"] }, one)).label_ids, ["INBOX"]);
@@ -156,6 +161,54 @@ test("unlabel tools remove labels, allow TRASH and refuse SPAM", async () => {
     failed(name, await run(name, { ...id, label_ids: ["SPAM"] }, refused), "invalid_input", new RegExp("use unmark_" + tool + "_spam"));
     assert.equal(refused.requests.length, 0);
   }
+});
+
+test("categories: one at a time, and Primary is where mail without another category already is", async () => {
+  const refused = seeded();
+  failed("label_message", await run("label_message", { message_id: hex("1000"), label_ids: ["CATEGORY_SOCIAL", "CATEGORY_FORUMS"] }, refused), "invalid_input", /Only one CATEGORY_ label/);
+  failed("update_message_labels", await run("update_message_labels", { message_id: hex("1000"), add_label_ids: ["CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS"] }, refused), "invalid_input", /Only one CATEGORY_ label/);
+  failed("label_thread", await run("label_thread", { thread_id: hex("1000"), label_ids: ["CATEGORY_UPDATES", "CATEGORY_PERSONAL"] }, refused), "invalid_input", /Only one CATEGORY_ label/);
+  assert.equal(refused.requests.length, 0);
+  // Removing Primary on its own cannot take effect in Gmail: it is reported as no change, not as a failure.
+  const primary = seeded();
+  primary.message(hex("1000")).message.labels = ["^all", "^i", "^smartlabel_personal"];
+  const kept = ok("unlabel_message", await run("unlabel_message", { message_id: hex("1000"), label_ids: ["CATEGORY_PERSONAL"] }, primary));
+  assert.deepEqual([kept.changed, kept.label_ids, primary.writes.length], [false, ["INBOX", "CATEGORY_PERSONAL"], 0]);
+  const also = ok("update_message_labels", await run("update_message_labels", { message_id: hex("1000"), remove_label_ids: ["CATEGORY_PERSONAL", "INBOX"] }, primary));
+  assert.deepEqual([also.changed, also.label_ids], [true, ["CATEGORY_PERSONAL"]]);
+  assert.ok(!sent(primary).remove.includes("^smartlabel_personal"));
+  // Moving out of Primary is a real change.
+  const moving = seeded();
+  moving.message(hex("1000")).message.labels = ["^all", "^smartlabel_personal"];
+  assert.deepEqual(ok("update_message_labels", await run("update_message_labels", { message_id: hex("1000"), add_label_ids: ["CATEGORY_FORUMS"], remove_label_ids: ["CATEGORY_PERSONAL"] }, moving)).label_ids, ["CATEGORY_FORUMS"]);
+});
+
+test("a label a message already shows is never re-applied to it", async () => {
+  // A red star is still a star: adding STARRED alongside a new label must not turn it yellow.
+  const box = seeded();
+  box.message(hex("1001")).message.labels = ["^all", "^i", "^t", "^ss_sr"];
+  const result = ok("label_message", await run("label_message", { message_id: hex("1001"), label_ids: ["STARRED", "Label_2"] }, box));
+  assert.deepEqual([result.changed, result.label_ids], [true, ["INBOX", "STARRED", "Label_2"]]);
+  assert.deepEqual([sent(box).add, sent(box).remove], [["^x_2"], null]);
+  assert.ok(box.message(hex("1001")).message.labels.includes("^ss_sr"));
+  // Starring a thread leaves the already-starred message alone and stars the others together.
+  const mixed = seeded();
+  mixed.message(hex("1000")).message.labels = ["^all", "^i", "^t", "^ss_sr"];
+  const starred = ok("label_thread", await run("label_thread", { thread_id: hex("1000"), label_ids: ["STARRED"] }, mixed));
+  assert.deepEqual(starred.messages.map(m => m.label_ids.includes("STARRED")), [true, true, true]);
+  assert.deepEqual([sent(mixed).targets, sent(mixed).add], [["msg-f:1001", "msg-a:r-9000000000000000001"], ["^t", "^ss_sy"]]);
+  assert.ok(mixed.message(hex("1000")).message.labels.includes("^ss_sr") && !mixed.message(hex("1000")).message.labels.includes("^ss_sy"));
+  // Marking a thread not important does not stamp "not important" on messages that never were.
+  const important = seeded();
+  important.message(hex("1001")).message.labels = ["^all", "^i", "^io_im"];
+  ok("unlabel_thread", await run("unlabel_thread", { thread_id: hex("1000"), label_ids: ["IMPORTANT"] }, important));
+  assert.deepEqual([sent(important).targets, sent(important).add], [["msg-f:1001"], ["^imn"]]);
+  // When a later part of a split change fails, the answer says an earlier part was applied.
+  const split = seeded();
+  const push = split.writes.push.bind(split.writes);
+  split.writes.push = write => { const count = push(write); if (count === 2) split.acknowledge = 5; return count; };
+  failed("unlabel_thread", await run("unlabel_thread", { thread_id: hex("1000"), label_ids: ["UNREAD", "INBOX"] }, split), "site_error", /status 5.*already been applied to 1 other message/);
+  assert.equal(split.writes.length, 2);
 });
 
 test("update_message_labels adds and removes in one change and refuses TRASH and SPAM both ways", async () => {
@@ -191,29 +244,62 @@ test("a change the mail already shows is not sent again", async () => {
   assert.equal(box.writes.length, 1);
 });
 
-test("an unconfirmed or rejected change is reported honestly and never repeated", async () => {
-  const offline = seeded();
-  offline.failWrite = true;
-  failed("trash_message", await run("trash_message", { message_id: hex("1001") }, offline), "outcome_unknown", /unknown whether the change was applied/);
-  const serverError = seeded();
-  serverError.syncStatus = 503;
-  failed("trash_thread", await run("trash_thread", { thread_id: hex("1000") }, serverError), "outcome_unknown", /HTTP 503/);
+test("once a change is sent, only confirmation or an outright refusal settles it", async () => {
+  const unknown = async (name, input, prepare, pattern) => {
+    const box = seeded();
+    prepare(box);
+    failed(name, await run(name, input, box), "outcome_unknown", pattern);
+    assert.equal(box.requests.filter(request => request.path.endsWith("/i/s") && Array.isArray(request.body[1])).length, 1, "the change is sent once and never repeated");
+  };
+  const trash = ["trash_message", { message_id: hex("1001") }];
+  await unknown(...trash, box => { box.failWrite = true; }, /unknown whether the change was applied/);
+  await unknown("trash_thread", { thread_id: hex("1000") }, box => { box.syncStatus = 503; }, /HTTP 503/);
+  // HTTP 200 without Gmail's sync answer says nothing about the change.
+  await unknown(...trash, box => { box.writeBody = "<html>proxy error</html>"; }, /HTTP 200 and no readable result/);
+  await unknown(...trash, box => { box.writeBody = "{\"not\":\"an array\"}"; }, /no readable result/);
+  // An acknowledgement that does not state a status is not a rejection.
+  for (const entry of [[1], [1, null, null, 7000], [1, "0"], [2, 0, null, 7000]]) await unknown(...trash, box => { box.ackEntry = entry; }, /did not say whether the change was applied/);
+  // Acknowledged, but the mail does not show it (yet): unknown, not a failure and not a success.
+  await unknown("label_message", { message_id: hex("1001"), label_ids: ["STARRED"] }, box => { box.applyWrites = false; }, /acknowledged the change, but the thread, read back, does not show it on every targeted message yet/);
+  // Acknowledged, and the read that should confirm it fails.
+  await unknown(...trash, box => { box.echo = false; box.failReadsAfterWrite = true; }, /acknowledged the change, and the thread could not be read back/);
+  // An echo that carries no label data confirms nothing, least of all a removal.
+  await unknown("unlabel_message", { message_id: hex("1001"), label_ids: ["Label_1"] }, box => { box.echoLabels = false; box.applyWrites = false; }, /read back, does not show it/);
+
+  // A refusal status is settled by reading the thread back: unchanged means it was not applied.
   const rejected = seeded();
-  rejected.acknowledge = 7;
-  failed("mark_message_spam", await run("mark_message_spam", { message_id: hex("1001") }, rejected), "site_error", /rejected the change \(status 7\)/);
+  rejected.acknowledge = 13;
+  failed("mark_message_spam", await run("mark_message_spam", { message_id: hex("1001") }, rejected), "site_error", /refused the change \(status 13\) and the thread, read back, does not show it: it was not applied/);
   assert.equal(rejected.writes.length, 1);
-  // Gmail acknowledges but the mail does not show the change: reported, with a single write.
-  const ignored = seeded();
-  ignored.applyWrites = false;
-  failed("label_message", await run("label_message", { message_id: hex("1001"), label_ids: ["STARRED"] }, ignored), "site_error", /does not show it on every targeted message/);
-  assert.equal(ignored.writes.length, 1);
-  // Without an echo of the thread, the change is confirmed by reading the thread again.
-  const quiet = seeded();
-  quiet.echo = false;
-  assert.deepEqual(ok("trash_message", await run("trash_message", { message_id: hex("1001") }, quiet)).label_ids, ["Label_1", "TRASH"]);
-  assert.equal(quiet.requests.at(-1).path, "/sync/u/0/i/fd");
+  assert.equal(rejected.requests.at(-1).path, "/sync/u/0/i/fd");
+  // A refusal status whose read-back fails, or lacks labels, settles nothing.
+  await unknown(...trash, box => { box.acknowledge = 13; box.failReadsAfterWrite = true; }, /answered the change with status 13, and the thread could not be read back/);
+  const refused = seeded();
+  refused.syncStatus = 400;
+  failed("trash_message", await run("trash_message", { message_id: hex("1001") }, refused), "site_error", /HTTP 400 and refused the change; it was not applied/);
+  // Without an echo of the thread, or with one that lacks labels, the change is confirmed by reading the thread again.
+  for (const prepare of [box => { box.echo = false; }, box => { box.echoLabels = false; }]) {
+    const quiet = seeded();
+    prepare(quiet);
+    assert.deepEqual(ok("trash_message", await run("trash_message", { message_id: hex("1001") }, quiet)).label_ids, ["Label_1", "TRASH"]);
+    assert.equal(quiet.requests.at(-1).path, "/sync/u/0/i/fd");
+  }
   failed("trash_message", await run("trash_message", { message_id: "abcdef" }, seeded()), "not_found", /no message with id abcdef/);
   failed("untrash_thread", await run("untrash_thread", { thread_id: "abcdef" }, seeded()), "not_found", /no thread with id abcdef/);
+});
+
+test("requests never leave mail.google.com or follow a redirect, so a change cannot be replayed elsewhere", async () => {
+  const box = seeded();
+  ok("trash_message", await run("trash_message", { message_id: hex("1001") }, box));
+  assert.ok(box.requests.length >= 4);
+  for (const request of box.requests) assert.deepEqual([request.mode, request.redirect, request.credentials], ["same-origin", "manual", "same-origin"], request.path);
+  // A sign-in redirect is Gmail refusing the request: nothing is followed and nothing was applied.
+  const expired = seeded();
+  expired.signInRedirect = true;
+  failed("trash_message", await run("trash_message", { message_id: hex("1001") }, expired), "not_authenticated", /Sign in/);
+  assert.equal(expired.writes.length, 0);
+  failed("list_labels", await run("list_labels", {}, expired), "not_authenticated", /Sign in/);
+  failed("get_thread", await run("get_thread", { thread_id: hex("2000") }, expired), "not_authenticated");
 });
 
 test("create_label creates the label with Gmail's own record and reports it", async () => {
@@ -274,7 +360,7 @@ test("create_label refuses duplicates, reserved names and bad input without crea
   const original = partial.labels.push.bind(partial.labels);
   partial.labels.push = record => { writes++; if (writes === 2) partial.acknowledge = 9; return original(record); };
   const result = failed("create_label", await run("create_label", { display_name: "New/Child/Leaf" }, partial), "site_error", /Parent labels created before this failure: Label_\d+, Label_\d+\./);
-  assert.match(result.error_message, /rejected the label change \(status 9\)/);
+  assert.match(result.error_message, /refused the label change \(status 9\) and the label list, read back, does not show it/);
   const unknown = mailbox();
   unknown.failWrite = true;
   failed("create_label", await run("create_label", { display_name: "Unknown" }, unknown), "outcome_unknown", /unknown whether the change was applied/);
@@ -322,10 +408,26 @@ test("update_label refuses system labels, unknown labels, name clashes and bad i
   assert.equal(ok("update_label", await run("update_label", { label_id: "Label_1", display_name: "RECEIPTS" }, box)).name, "RECEIPTS");
   const ignored = mailbox();
   ignored.applyWrites = false;
-  failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, ignored), "site_error", /does not show it/);
+  failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, ignored), "outcome_unknown", /acknowledged the label change, but the label list, read back, does not show it yet/);
+  assert.equal(ignored.writes.length, 1);
+  for (const prepare of [box => { box.ackEntry = [1]; }, box => { box.writeBody = "garbage"; }, box => { box.echo = false; box.failReadsAfterWrite = true; }]) {
+    for (const [name, input] of [["update_label", { label_id: "Label_1", display_name: "Renamed" }], ["create_label", { display_name: "Brand new" }]]) {
+      const unsettled = mailbox();
+      prepare(unsettled);
+      failed(name, await run(name, input, unsettled), "outcome_unknown", /list_labels/);
+      assert.equal(unsettled.writes.length, 1);
+    }
+  }
+  const quiet = mailbox();
+  quiet.echo = false;
+  assert.equal(ok("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, quiet)).name, "Renamed");
   const rejected = mailbox();
   rejected.acknowledge = 3;
-  failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, rejected), "site_error", /status 3/);
+  failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, rejected), "site_error", /refused the label change \(status 3\).*not applied/);
+  const unreadable = mailbox();
+  unreadable.acknowledge = 3;
+  unreadable.failReadsAfterWrite = true;
+  failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, unreadable), "outcome_unknown", /status 3/);
   const offline = mailbox();
   offline.failWrite = true;
   failed("update_label", await run("update_label", { label_id: "Label_1", display_name: "Renamed" }, offline), "outcome_unknown");
