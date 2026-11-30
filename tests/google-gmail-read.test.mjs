@@ -482,6 +482,22 @@ test("list_drafts counts drafts, not conversations, and never passes a sibling d
   assert.deepEqual(ok("list_drafts", await run("list_drafts", {}, binned)).drafts.map(d => d.id), ["r-9100000000000000009", "r-9100000000000000002"]);
   const queried = ok("list_drafts", await run("list_drafts", { query: "travel" }, binned));
   assert.deepEqual([queried.drafts.map(d => d.id), queried.unverified_sibling_draft_ids], [["r-9100000000000000002"], undefined], "a binned draft is not even an unverified sibling");
+  // The inverse: Gmail names the trashed draft as the match. The conversation's one listed draft is then not the
+  // match, however alone it is among the listed ones.
+  const inverse = ok("list_drafts", await run("list_drafts", { query: "in:trash budget" }, binned));
+  assert.deepEqual([inverse.drafts, inverse.unverified_sibling_draft_ids], [[], ["r-9100000000000000002"]]);
+  // When Gmail names no match, a draft is only inferred to be it if no other draft of the conversation, listed
+  // or not, could have been.
+  const unnamed = several();
+  unnamed.nameMatches = false;
+  unnamed.message("msg-a:r-9100000000000000001").message.labels.push("^k");
+  unnamed.message("msg-a:r-9100000000000000003").message.labels.push("^k");
+  const guess = ok("list_drafts", await run("list_drafts", { query: "Reply" }, unnamed));
+  assert.deepEqual([guess.drafts, guess.unverified_sibling_draft_ids], [[], ["r-9100000000000000002"]]);
+  const sure = ok("list_drafts", await run("list_drafts", { query: "Lone" }, unnamed));
+  assert.deepEqual([sure.drafts.map(d => d.id), sure.unverified_sibling_draft_ids], [["r-9100000000000000009"], undefined]);
+  // Without a query nothing needs naming: every listed draft is a result.
+  assert.deepEqual(ok("list_drafts", await run("list_drafts", {}, unnamed)).drafts.map(d => d.id), ["r-9100000000000000009", "r-9100000000000000002"]);
   // A token that points inside a Gmail page only continues with the page size it was cut with.
   const sized = several();
   const cutAtTwo = ok("list_drafts", await run("list_drafts", { page_size: 2 }, sized));

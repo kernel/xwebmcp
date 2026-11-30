@@ -50,7 +50,7 @@ export function mailbox() {
     requests: [], writes: [],
     // Test knobs.
     acknowledge: 0, ackEntry: undefined, refusedButApplies: null, echo: true, echoLabels: true, applyWrites: true, failWrite: false, writeBody: null, failReadsAfterWrite: false,
-    listLabels: true, detailLabels: true,
+    listLabels: true, detailLabels: true, nameMatches: true,
     status: 200, syncStatus: null, signInRedirect: false, conversationLookup: true, downloadStatus: 200, downloadUrl: "https://mail-attachment.googleusercontent.com/attachment/u/0/"
   };
   box.add = item => { box.threads.set(item.sync_id, item); return item; };
@@ -105,7 +105,7 @@ function sync(box, endpoint, body, context) {
     const page = found.slice(offset, offset + size);
     const more = offset + size < found.length;
     return sparse(20, { 0: 0, 3: more ? 1 : 0, 4: box.version, 11: [offset + 1, offset + page.length], 13: sparse(10, { 4: query, ...(more ? { 8: "cursor-" + (offset + size) } : {}), 9: "refresh-token" }),
-      19: [[2, page.map(found => listThread(found.thread, box.version, box.listLabels)), 0, [page.map(found => found.matched.snippet), page.map(found => [[found.matched.sync_id]])]]] });
+      19: [[2, page.map(found => listThread(found.thread, box.version, box.listLabels)), 0, [page.map(found => found.matched.snippet), page.map(found => (box.nameMatches ? [[found.matched.sync_id]] : []))]]] });
   }
   if (endpoint === "fd") {
     const ids = body[0].map(entry => entry[0]);
