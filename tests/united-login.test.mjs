@@ -212,6 +212,39 @@ test("nested error elements produce one copy of the site message", async () => {
   assert.deepEqual(plain(read().errors), ["Something went wrong Sorry, something went wrong. Please try again."]);
 });
 
+test("remembered header greeting next to a visible Sign in button is not treated as signed in", async () => {
+  const h = harness({ initial: { account: "OTHER123" } });
+  await h.tool.execute(prefilled);
+  const makeDoc = (hasSignIn) => ({
+    querySelector: sel => sel === "header" ? { innerText: hasSignIn ? "Hi, Jane | Sign in" : "Hi, Jane | Premier Silver" } : null,
+    querySelectorAll: sel => sel === "header a, header button" && hasSignIn ? [{ innerText: "Sign in", getClientRects: () => [{}] }] : []
+  });
+  const runRead = (hasSignIn) => runInNewContext(`(${h.pageFunctions.read})`, {
+    document: makeDoc(hasSignIn), location: { origin: "https://www.united.com", href: entryUrl },
+    getComputedStyle: () => ({ visibility: "visible" })
+  })();
+  assert.equal(runRead(true).signout, null);
+  assert.equal(runRead(false).signout, "header greeting (signed in)");
+});
+
+test("prefilled_password matches a masked remembered account suffix and rejects mismatches", async () => {
+  const ok = harness({
+    initial: { idVisible: false, pwVisible: true, pwFilled: true, account: "*****456", maskedAccount: "*****456" },
+    after: { pwVisible: false, signout: "Sign out" }
+  });
+  const okRes = await ok.tool.execute(prefilled);
+  assert.equal(okRes.logged_in, true);
+  assert.equal(okRes.authentication_complete, true);
+  assert.deepEqual(ok.submissions, ["#password"]);
+
+  const mismatch = harness({
+    initial: { idVisible: false, pwVisible: true, pwFilled: true, account: "*****999", maskedAccount: "*****999" }
+  });
+  const mismatchRes = await mismatch.tool.execute(prefilled);
+  assertFailure(mismatch.tool, mismatchRes, "invalid_input");
+  assert.deepEqual(mismatch.submissions, []);
+});
+
 test("registry preserves search and adds the login namespace, patterns and QA status", () => {
   const registry = JSON.parse(readFileSync(new URL("../registry.json", import.meta.url), "utf8"));
   assert.ok(registry.tools.some(t => t.domain === "united.com" && t.tool === "search_flights"));
@@ -219,7 +252,7 @@ test("registry preserves search and adds the login namespace, patterns and QA st
   assert.equal(entries.length, 1);
   assert.equal(entries[0].namespace, "united.com");
   assert.equal(entries[0].file, "domains/united.com/login.js");
-  assert.equal(entries[0].status, "qa_passed");
-  assert.equal(entries[0].last_verified, "2026-10-04");
+  assert.equal(entries[0].status, "draft");
+  assert.equal(entries[0].last_verified, null);
   assert.deepEqual(entries[0].url_patterns, plain(harness().tool.match.url_patterns));
 });
