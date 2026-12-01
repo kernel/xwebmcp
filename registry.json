@@ -2706,6 +2706,34 @@
     },
     {
       "domain": "mail.google.com",
+      "tool": "create_draft",
+      "file": "domains/mail.google.com/create_draft.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works Gmail's own compose box in the open tab, found by the ARIA labels and form field names of Gmail's English interface, and confirms the result through Gmail's own same-origin web requests; the Gmail REST API is not called. The tab's hash changes only by same-document routing (the conversation being answered, a draft's ?compose= token) and the view is put back, so the registering document never unloads. Recipients are pasted into Gmail's recipient fields and read back from their chips; text is pasted into the editor because Trusted Types forbid innerHTML and insertHTML there; inline images are data: URIs the editor uploads itself; files go through the box's own file field. Attachments are capped at 700,000 decoded bytes per call (the 1 MiB tool-call limit). One call per tab at a time, within a 50 s budget that starts when the tool is entered and that no read of Gmail's data outlasts; the WebMCP cancel signal is checked at every step. The draft is reported only once Gmail's servers show it with the recipients, subject, text and attachments the box holds; otherwise outcome_unknown. Author's live check on 2026-12-01 on a signed-in mailbox (not independent QA): drafts with plain text and with HTML text, cc, a file and an inline image, and a reply draft carrying Gmail's quote, each read back with get_draft and then discarded in Gmail, which left the mailbox's drafts exactly as before. Unverified: a mailbox with a Gmail signature (the mailbox had none, so its removal ran only in tests), other interface languages (refused as wrong_page or site_error by design), delegated mailboxes, conversation view off, long recipient lists."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "create_filter",
+      "file": "domains/mail.google.com/create_filter.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works Gmail's own search-options panel and two-step filter form in the open tab (English interface) and confirms the result from the mailbox's filter list through Gmail's own same-origin web requests; the Gmail REST API is not called. The tab moves to #create-filter/<criteria> by same-document routing and back. Every criteria field is set (the panel keeps earlier input), drop-downs are worked with positioned mouse events (Gmail ignores a release where the opening press happened), the criteria Gmail states in the hash are compared with the request before any action is ticked, every action box is put in exactly the requested state, and Create filter is pressed once, with the call's time budget and cancel signal honoured up to that press. The new filter must be the one filter not there before that stores exactly the requested criteria (size as [bytes, 1 smaller or 0 larger, 2 for bytes], observed live for both directions) and exactly the requested actions, each in its slot of the record; anything else is outcome_unknown, naming any new filter it could not match. Observed live: mark as read, star, the label, always important (1) and never important (2) in one slot; skip the Inbox, delete and the category are compared in the slots Phase 1's list_filters reads; how never-send-to-Spam is stored was not observed, so a filter asked to do that is entered but never reported as created (outcome_unknown once Create filter was pressed, or not_authenticated when Google's check stopped it), and no filter matches that has an unexplained slot set. A size of 0 bytes is a size condition; only a tuple without a number means none. Not idempotent, unlike the official tool. Author's live check on 2026-12-01 on a signed-in mailbox (not independent QA): filters with from, to, subject, contain_words, does_not_contain_words, has_attachment, size SMALLER and LARGER, and query, and the actions mark as read, star, apply a nested label, always and never mark as important, each found in the filter list (Gmail stored from:(…) subject:(…) (alpha OR \"beta gamma\") -delta has:attachment smaller:12345) and then deleted in Gmail's settings, which left the mailbox's filters exactly as before. Skip the Inbox, delete, never send to Spam and a CATEGORY_ label each made Google ask to verify it's you every time: the tool answers Cancel, reads the filter list within the call's time and returns not_authenticated only when that list was read and shows nothing new (outcome_unknown when it could not be read or shows new filters of which none is uniquely the requested one, whose ids the error names; the requested filter, should it be there after all, is returned as created), so filters with those four actions were never created end to end and their confirmation ran only in tests. Other dialogs after the press are left alone (outcome_unknown). Unverified: a mailbox without labels, a mailbox where Google does not ask."
+    },
+    {
+      "domain": "mail.google.com",
       "tool": "create_label",
       "file": "domains/mail.google.com/create_label.js",
       "kind": "page",
@@ -2717,6 +2745,20 @@
       "status": "draft",
       "last_verified": null,
       "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Creates a user label with the record Gmail's New label dialog sends (a client-chosen ^x_<18 digits> id), missing parents first; visibility is a second change because Gmail stores a new label shown. Each change is sent once and confirmed from Gmail's echo or the label list; anything unsettled after sending is outcome_unknown. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): a three-level nested name created two parents, a sibling reused them, auto_create_parent_labels false, a preset colour, the deprecated colour object, non-default visibility, a duplicate in another case and a reserved name refused; the test labels were removed afterwards. The open tab's sidebar shows a new label only after a reload. Unverified: the Label_<n> id form against the REST API, names with non-Latin characters, the 10,000-label limit."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "forward",
+      "file": "domains/mail.google.com/forward.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works Gmail's own compose box in the open tab, found by the ARIA labels and form field names of Gmail's English interface, and confirms the result through Gmail's own same-origin web requests; the Gmail REST API is not called. The tab's hash changes only by same-document routing (the conversation being answered, a draft's ?compose= token) and the view is put back, so the registering document never unloads. Recipients are pasted into Gmail's recipient fields and read back from their chips; text is pasted into the editor because Trusted Types forbid innerHTML and insertHTML there; inline images are data: URIs the editor uploads itself; files go through the box's own file field. Attachments are capped at 700,000 decoded bytes per call (the 1 MiB tool-call limit). One call per tab at a time, within a 50 s budget that starts when the tool is entered and that no read of Gmail's data outlasts; the WebMCP cancel signal is checked at every step. Opens the conversation, finds the message by its id and presses Forward in its More message options menu, so the Fwd: subject, the forwarded block and the original's attachments are Gmail's; a comment is pasted on a new first line above the forwarded block. Sending is irreversible: Send is pressed once, never retried, and anything unsettled after the press is outcome_unknown. Opening the conversation marks it read. Author's live check on 2026-12-01 on a signed-in mailbox (not independent QA), forwarded only to the mailbox's own address: plain and HTML comments, the original's attachment carried over by Gmail, confirmed from Gmail's servers; the test conversations were moved to Trash. Unverified: added attachments on a forward, originals with inline images or many attachments, include_signature with a configured signature."
     },
     {
       "domain": "mail.google.com",
@@ -2860,6 +2902,20 @@
     },
     {
       "domain": "mail.google.com",
+      "tool": "reply",
+      "file": "domains/mail.google.com/reply.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works Gmail's own compose box in the open tab, found by the ARIA labels and form field names of Gmail's English interface, and confirms the result through Gmail's own same-origin web requests; the Gmail REST API is not called. The tab's hash changes only by same-document routing (the conversation being answered, a draft's ?compose= token) and the view is put back, so the registering document never unloads. Recipients are pasted into Gmail's recipient fields and read back from their chips; text is pasted into the editor because Trusted Types forbid innerHTML and insertHTML there; inline images are data: URIs the editor uploads itself; files go through the box's own file field. Attachments are capped at 700,000 decoded bytes per call (the 1 MiB tool-call limit). One call per tab at a time, within a 50 s budget that starts when the tool is entered and that no read of Gmail's data outlasts; the WebMCP cancel signal is checked at every step. Opens the conversation, finds the message by its id (unfolding folded messages with Gmail's Expand all) and presses Reply or Reply to all in its More message options menu, so subject, threading and quote are Gmail's; the box must state that it answers that message, and at Send the recipient rows must hold exactly the lists given, or for a row not given what Gmail had put there when the box opened (an empty to or cc list is refused as ambiguous). Sending is irreversible: Send is pressed once, never retried, and anything unsettled after the press is outcome_unknown. Opening the conversation marks it read. Author's live check on 2026-12-01 on a signed-in mailbox (not independent QA), on self-addressed test mail only: plain and HTML replies, a reply to a folded earlier message, to overridden, each confirmed from Gmail's servers; the test conversations were moved to Trash. Unverified: the Reply to all entry itself (the test mail had nobody else on it, so Gmail offered only Reply, which reply_all then uses), cc override on real multi-recipient mail, include_signature with a configured signature, very long conversations where Gmail hides messages behind a count."
+    },
+    {
+      "domain": "mail.google.com",
       "tool": "search_threads",
       "file": "domains/mail.google.com/search_threads.js",
       "kind": "page",
@@ -2871,6 +2927,20 @@
       "status": "draft",
       "last_verified": null,
       "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Runs Gmail's search view (ViewType 123) with -in:spam always added, then one detail read per page for recipients, from which Spam, drafts and (unless the search reaches it) Trash messages are dropped again, as is any message whose labels Gmail did not state; ids are Gmail API hex ids. Results are bounded to a 200 kB budget: threads past it carry messages_omitted. Not returned because the web client does not expose them: result_count_estimate, omitted_content, history_id, original_message_id. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): MINIMAL, METADATA_ONLY, SUMMARY and IDS_ONLY views, paging by token, token refused for another query, include_trash, in:trash and in:anywhere reaching Trash, in:spam returning nothing, empty query, draft-only threads dropped. Unverified: delegated mailboxes, conversation view off, non-English UI, a conversation mixing Inbox, Trash and Spam messages on a live mailbox (covered by tests only), pages large enough to hit the output budget."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "send_message",
+      "file": "domains/mail.google.com/send_message.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works Gmail's own compose box in the open tab, found by the ARIA labels and form field names of Gmail's English interface, and confirms the result through Gmail's own same-origin web requests; the Gmail REST API is not called. The tab's hash changes only by same-document routing (the conversation being answered, a draft's ?compose= token) and the view is put back, so the registering document never unloads. Recipients are pasted into Gmail's recipient fields and read back from their chips; text is pasted into the editor because Trusted Types forbid innerHTML and insertHTML there; inline images are data: URIs the editor uploads itself; files go through the box's own file field. Attachments are capped at 700,000 decoded bytes per call (the 1 MiB tool-call limit). One call per tab at a time, within a 50 s budget that starts when the tool is entered and that no read of Gmail's data outlasts; the WebMCP cancel signal is checked at every step. Sending is irreversible: Send is pressed once, never retried, and only when the recipient rows hold exactly the caller's lists (all three rows; a draft's must match the stored draft), no dialog is in the way and at least 8 s of the budget are left; ok means Gmail's servers show the message with the sent label, anything unsettled after the press is outcome_unknown. Gmail's questions through window.confirm (observed live for a message with neither subject nor text, which is also refused up front) are answered Cancel; nothing was sent is only said when the press itself asked (both the empty-message and the forgotten-attachment question were observed live to be asked from within the press), the box is still open and the servers still show a draft. A dialog, notice or later question after the press is not touched and leaves outcome_unknown. A message threaded with reply_thread_id or reply_to_message_id is written in Gmail's reply box, whose quoted original is unfolded with Show trimmed content and taken out, so new recipients are not sent the conversation's earlier mail. Author's live check on 2026-12-01 on a signed-in mailbox (not independent QA), addressed only to the mailbox's own address: a new message with an attachment, a message threaded by reply_thread_id (sent without the quote, still in the conversation), and a draft sent by draft_id while other fields were ignored, each confirmed in about 2 s; the test conversations were moved to Trash. Unverified: include_signature with a configured signature (the mailbox had none: signature_included false), Gmail's other send questions, recipients outside the mailbox, the user pressing Gmail's Undo after ok was returned."
     },
     {
       "domain": "mail.google.com",
@@ -2983,6 +3053,20 @@
       "status": "draft",
       "last_verified": null,
       "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Removes TRASH from every message of a thread without adding INBOX. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the trashed draft thread left Trash and was not in the Inbox afterwards. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "update_draft",
+      "file": "domains/mail.google.com/update_draft.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works Gmail's own compose box in the open tab, found by the ARIA labels and form field names of Gmail's English interface, and confirms the result through Gmail's own same-origin web requests; the Gmail REST API is not called. The tab's hash changes only by same-document routing (the conversation being answered, a draft's ?compose= token) and the view is put back, so the registering document never unloads. Recipients are pasted into Gmail's recipient fields and read back from their chips; text is pasted into the editor because Trusted Types forbid innerHTML and insertHTML there; inline images are data: URIs the editor uploads itself; files go through the box's own file field. Attachments are capped at 700,000 decoded bytes per call (the 1 MiB tool-call limit). One call per tab at a time, within a 50 s budget that starts when the tool is entered and that no read of Gmail's data outlasts; the WebMCP cancel signal is checked at every step. Reads the draft first, opens it through Gmail's ?compose= route (or uses a window already open on it), replaces only what was given, always removes the files uploaded to it and the inline images of text that is kept, and reports it only once Gmail's servers show what the box holds in a version saved after the change (a draft's message id changes with every save), read again after the window closed; otherwise outcome_unknown. Author's live check on 2026-12-01 on a signed-in mailbox (not independent QA): subject only, recipients, plain and HTML text with an inline image, attachments replaced (also by a file of the same name) and removed, an inline image taken out of kept text, with another compose window open, and a reply draft whose text was replaced above its quote; the test drafts were discarded afterwards. Unverified: drafts made by other clients (a draft whose reference is not msg-a:), Drive file chips, a draft holding a Gmail signature, drafts with dozens of attachments."
     },
     {
       "domain": "mail.google.com",

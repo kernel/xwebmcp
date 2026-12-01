@@ -6,14 +6,19 @@ import { runInNewContext } from "node:vm";
 export const ORIGIN = "https://mail.google.com";
 export const ACCOUNT = "owner@example.com";
 export const registry = JSON.parse(readFileSync(new URL("../registry.json", import.meta.url), "utf8"));
-export const GMAIL_TOOLS = registry.tools.filter(entry => entry.domain === "mail.google.com").map(entry => entry.tool);
-const sources = Object.fromEntries(GMAIL_TOOLS.map(name => [name, readFileSync(new URL(`../domains/mail.google.com/${name}.js`, import.meta.url), "utf8")]));
+// The tools that work Gmail's compose and filter controls in the page (tested with google-gmail-ui-page.mjs), and
+// the tools that only make Gmail's own requests.
+export const GMAIL_UI_TOOLS = ["create_draft", "create_filter", "forward", "reply", "send_message", "update_draft"];
+const MAIL_TOOLS = registry.tools.filter(entry => entry.domain === "mail.google.com").map(entry => entry.tool);
+export const GMAIL_TOOLS = MAIL_TOOLS.filter(name => !GMAIL_UI_TOOLS.includes(name));
+const sources = Object.fromEntries(MAIL_TOOLS.map(name => [name, readFileSync(new URL(`../domains/mail.google.com/${name}.js`, import.meta.url), "utf8")]));
 // The tool's metadata as plain data of this realm, plus its execute function.
 export const definition = name => {
   const [tool] = runInNewContext(`(${sources[name].trim()})`, { URL });
   return { ...JSON.parse(JSON.stringify({ kind: tool.kind, match: tool.match, tool: tool.tool })), execute: tool.execute };
 };
 export const librarySource = readFileSync(new URL("../lib/google-gmail.js", import.meta.url), "utf8");
+export const uiLibrarySource = readFileSync(new URL("../lib/google-gmail-ui.js", import.meta.url), "utf8");
 
 export const hex = decimal => BigInt(decimal).toString(16);
 const sparse = (length, entries) => { const out = new Array(length).fill(null); for (const [index, value] of Object.entries(entries)) out[index] = value; return out; };
@@ -194,8 +199,10 @@ function page(box, url) {
 }
 
 // --- running a tool -----------------------------------------------------------------------------------------------
-// Runs one tool the way the runtime does: execute is re-created from its source inside a page-like context.
-export async function run(name, input, box, { origin = ORIGIN, signedIn = true, scripts = null } = {}) {
+// Runs one tool the way the runtime does: execute is re-created from its source inside a page-like context. tab is
+// a fabricated Gmail tab (google-gmail-ui-page.mjs) for the tools that work Gmail's controls; signal is the
+// WebMCP cancel signal those tools are handed.
+export async function run(name, input, box, { origin = ORIGIN, signedIn = true, scripts = null, tab = null, signal = undefined } = {}) {
   const tool = definition(name);
   const inline = scripts || (signedIn ? [`_GM_setData({"w43KIf":["sdpc","${box.xsrf}","${box.ik}","${ORIGIN}","${box.userPath}",[null,null,"US","en"]]});`] : ["window.unrelated = [1, 2];"]);
   const fetch = async (target, options = {}) => {
@@ -233,9 +240,10 @@ export async function run(name, input, box, { origin = ORIGIN, signedIn = true, 
     window, location: { origin, href: origin + "/mail" + box.userPath + "/" }, document: { scripts: inline.map(textContent => ({ textContent })) },
     fetch, crypto: globalThis.crypto, btoa: globalThis.btoa, TextEncoder, URL, JSON, BigInt, AbortSignal, console
   };
+  if (tab) tab.install(context);
   const execute = runInNewContext(`(${tool.execute.toString()})`, context);
   // Results cross the vm boundary as JSON, as they do when the runtime serializes them.
-  return JSON.parse(JSON.stringify(await execute(input)));
+  return JSON.parse(JSON.stringify(await (signal ? execute(input, { signal }) : execute(input))));
 }
 
 // --- JSON Schema subset ---------------------------------------------------------------------------------------------
