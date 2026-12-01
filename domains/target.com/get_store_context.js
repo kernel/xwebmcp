@@ -36,74 +36,171 @@
   },
   execute: async (input) => {
     const ORIGIN = "https://www.target.com";
-    const REDSKY = "https://redsky.target.com/redsky_aggregations/v1/web/";
-    const CARTS = "https://carts.target.com/web_checkouts/v1/";
     const CHALLENGE = "Target's bot protection (PerimeterX) is blocking automated requests from this browser. A person has to complete the 'Press & hold' verification on target.com in this browser; wait a few minutes and do not retry automatically.";
-    const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
-    const cents = value => typeof value === "number" && isFinite(value) ? Math.round(value * 100) : null;
-    const decode = text => typeof text !== "string" ? null : text
-      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
-      .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&reg;/g, "\u00ae").replace(/&trade;/g, "\u2122").replace(/&nbsp;/g, " ").replace(/&ndash;/g, "–").replace(/&mdash;/g, "—").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-    const session = requireStore => {
-      // The tool runs in the page it was invoked on: only www.target.com pages carry the site's API configuration and request signing, and checkout pages are never used.
-      if (location.origin !== ORIGIN || /^\/checkout(\/|$)|^\/co-/i.test(location.pathname)) return { error: fail("wrong_page", "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed.") };
-      if (/access to this page has been denied/i.test(document.title) || document.querySelector("[id^='px-captcha']")) return { error: fail("challenge", CHALLENGE) };
+    const fail = (kind, message) => ({
+      status: "error",
+      error_kind: kind,
+      error_message: message
+    });
+    const validateInput = value => {
+      if (value === undefined) return null;
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return fail("invalid_input", "This tool takes no input.");
+      }
+      if (Object.keys(value).length !== 0) {
+        return fail("invalid_input", "This tool takes no input.");
+      }
+      return null;
+    };
+    const ensureSupportedPage = () => {
+      const isCheckout = /^\/checkout(\/|$)|^\/co-/i.test(location.pathname);
+      if (location.origin !== ORIGIN || isCheckout) {
+        return fail(
+          "wrong_page",
+          "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed."
+        );
+      }
+      return null;
+    };
+    const ensureNotBlocked = () => {
+      if (
+        /access to this page has been denied/i.test(document.title) ||
+        document.querySelector("[id^='px-captcha']")
+      ) {
+        return fail("challenge", CHALLENGE);
+      }
+      return null;
+    };
+    const getApiKey = () => {
       const config = window.__CONFIG__ || {};
-      const key = typeof config.defaultServicesApiKey === "string" ? config.defaultServicesApiKey : null;
-      if (!key) return { error: fail("site_error", "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed.") };
+      return typeof config.defaultServicesApiKey === "string"
+        ? config.defaultServicesApiKey
+        : null;
+    };
+    const parseCookies = () => {
       const cookies = {};
       for (const part of document.cookie.split(";")) {
-        const at = part.indexOf("=");
-        if (at < 1) continue;
-        const name = part.slice(0, at).trim();
-        let value = part.slice(at + 1).trim();
-        try { value = decodeURIComponent(value); } catch { /* keep the raw value */ }
+        const equalsAt = part.indexOf("=");
+        if (equalsAt < 1) continue;
+        const name = part.slice(0, equalsAt).trim();
+        let value = part.slice(equalsAt + 1).trim();
+        try {
+          value = decodeURIComponent(value);
+        } catch {
+          // Keep the raw cookie value when it is not URI-encoded.
+        }
         if (!(name in cookies)) cookies[name] = value;
       }
+      return cookies;
+    };
+    const parseFiats = cookies => {
       const fiats = {};
-      for (const part of (cookies.fiatsCookie || "").split("|")) { const m = /^(DS[INZ])_(.*)$/.exec(part); if (m) fiats[m[1]] = m[2]; }
-      const place = (cookies.GuestLocation || cookies.UserLocation || "").split("|");
-      const visitorId = cookies.visitorId || "";
-      if (!visitorId) return { error: fail("site_error", "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed.") };
-      if (requireStore && !/^\d+$/.test(fiats.DSI || "")) return { error: fail("no_store", "No Target store is selected in this browser session. Choose a store on target.com yourself; these tools never change the store or address.") };
-      // Only the session-type claim of the site's token is read; the token never leaves the page.
-      let kind = null;
-      try { kind = JSON.parse(atob((cookies.idToken || "").split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sut || null; } catch { /* no token yet */ }
-      const storeId = /^\d+$/.test(fiats.DSI || "") ? fiats.DSI : null;
-      const listed = ((window.__TGT_DATA__ || {}).serverLocationVariables || {}).store_ids;
-      const nearby = typeof listed === "string" && storeId && listed.split(",")[0] === storeId ? listed.split(",").filter(id => /^\d+$/.test(id)) : (storeId ? [storeId] : []);
+      for (const part of (cookies.fiatsCookie || "").split("|")) {
+        const match = /^(DS[INZ])_(.*)$/.exec(part);
+        if (!match) continue;
+        fiats[match[1]] = match[2];
+      }
+      return fiats;
+    };
+    const readSessionType = cookies => {
+      const payload = (cookies.idToken || "").split(".")[1];
+      if (!payload) return "unknown";
+      let tokenType = null;
+      try {
+        tokenType = JSON.parse(
+          atob(payload.replace(/-/g, "+").replace(/_/g, "/"))
+        ).sut || null;
+      } catch {
+        tokenType = null;
+      }
+      if (tokenType === "G") return "guest";
+      if (tokenType === "R") return "registered";
+      return "unknown";
+    };
+    const readLocation = cookies => {
+      const parts = (cookies.GuestLocation || cookies.UserLocation || "").split("|");
       return {
-        key, visitorId, nearby,
-        sessionType: kind === "G" ? "guest" : kind === "R" ? "registered" : "unknown",
-        store: storeId ? { store_id: storeId, name: fiats.DSN || null, postal_code: fiats.DSZ || null } : null,
-        location: { postal_code: /^\d{5}$/.test(place[0] || "") ? place[0] : null, latitude: place[1] || null, longitude: place[2] || null, state: place[3] || null }
+        postal_code: /^\d{5}$/.test(parts[0] || "") ? parts[0] : null,
+        latitude: parts[1] || null,
+        longitude: parts[2] || null,
+        state: parts[3] || null
       };
     };
-    const call = async (url, method, body) => {
-      const headers = { accept: "application/json" };
-      if (body !== undefined) headers["content-type"] = "application/json";
-      if (url.indexOf("https://carts.target.com/") === 0) headers["x-application-name"] = "web";
-      const res = await fetch(url, { method: method || "GET", credentials: "include", headers, body: body === undefined ? undefined : JSON.stringify(body) });
-      const text = await res.text();
-      let json = null;
-      try { json = text ? JSON.parse(text) : null; } catch { /* block pages are HTML */ }
-      return { status: res.status, json, challenge: json === null && /access to this page has been denied|perimeterx|px-captcha/i.test(text) };
+    const readNearbyStoreIds = storeId => {
+      if (!storeId) return [];
+      const listed =
+        ((window.__TGT_DATA__ || {}).serverLocationVariables || {}).store_ids;
+      if (typeof listed !== "string") return [storeId];
+      const storeIds = listed.split(",");
+      if (storeIds[0] !== storeId) return [storeId];
+      return storeIds.filter(id => /^\d+$/.test(id));
     };
-    const blocked = r => r.challenge || r.status === 435 || r.status === 429 || (r.status === 403 && !r.json);
-    const siteMessage = json => {
-      if (!json || typeof json !== "object") return null;
-      const list = [].concat(json.errors || [], json.alerts || []).map(e => e && (e.message || e.alert_message || e.code || e.alert_code)).filter(m => typeof m === "string");
-      return list.length ? list.join("; ").slice(0, 300) : typeof json.message === "string" ? json.message.slice(0, 300) : null;
+    const readSessionContext = () => {
+      const pageError = ensureSupportedPage();
+      if (pageError) return { error: pageError };
+      const challengeError = ensureNotBlocked();
+      if (challengeError) return { error: challengeError };
+
+      const apiKey = getApiKey();
+      if (!apiKey) {
+        return {
+          error: fail(
+            "site_error",
+            "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed."
+          )
+        };
+      }
+
+      const cookies = parseCookies();
+      const visitorId = cookies.visitorId || "";
+      if (!visitorId) {
+        return {
+          error: fail(
+            "site_error",
+            "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed."
+          )
+        };
+      }
+
+      const fiats = parseFiats(cookies);
+      const storeId = /^\d+$/.test(fiats.DSI || "") ? fiats.DSI : null;
+
+      return {
+        key: apiKey,
+        visitorId,
+        sessionType: readSessionType(cookies),
+        store: storeId
+          ? {
+              store_id: storeId,
+              name: fiats.DSN || null,
+              postal_code: fiats.DSZ || null
+            }
+          : null,
+        location: readLocation(cookies),
+        nearby: readNearbyStoreIds(storeId)
+      };
     };
-    if (input !== undefined) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(k => ![].includes(k))) return fail("invalid_input", "This tool takes no input.");
-    }
+
+    const inputError = validateInput(input);
+    if (inputError) return inputError;
+
     try {
-      const ctx = session(false);
-      if (ctx.error) return ctx.error;
-      return { status: "ok", session_type: ctx.sessionType, store: ctx.store, location: ctx.location, nearby_store_ids: ctx.nearby };
+      const context = readSessionContext();
+      if (context.error) return context.error;
+      return {
+        status: "ok",
+        session_type: context.sessionType,
+        store: context.store,
+        location: context.location,
+        nearby_store_ids: context.nearby
+      };
     } catch (error) {
-      return fail("site_error", "Request failed: " + (error && error.message ? error.message : String(error)) + "");
+      return fail(
+        "site_error",
+        "Request failed: " +
+          (error && error.message ? error.message : String(error)) +
+          ""
+      );
     }
   }
 }]

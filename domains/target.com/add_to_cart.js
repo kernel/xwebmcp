@@ -40,246 +40,844 @@
     const ORIGIN = "https://www.target.com";
     const REDSKY = "https://redsky.target.com/redsky_aggregations/v1/web/";
     const CARTS = "https://carts.target.com/web_checkouts/v1/";
+    const CART_FIELDS = "field_groups=CART%2CCART_ITEMS%2CSUMMARY";
     const CHALLENGE = "Target's bot protection (PerimeterX) is blocking automated requests from this browser. A person has to complete the 'Press & hold' verification on target.com in this browser; wait a few minutes and do not retry automatically.";
-    const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
-    const cents = value => typeof value === "number" && isFinite(value) ? Math.round(value * 100) : null;
-    const decode = text => typeof text !== "string" ? null : text
-      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
-      .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&reg;/g, "\u00ae").replace(/&trade;/g, "\u2122").replace(/&nbsp;/g, " ").replace(/&ndash;/g, "–").replace(/&mdash;/g, "—").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-    const session = requireStore => {
-      // The tool runs in the page it was invoked on: only www.target.com pages carry the site's API configuration and request signing, and checkout pages are never used.
-      if (location.origin !== ORIGIN || /^\/checkout(\/|$)|^\/co-/i.test(location.pathname)) return { error: fail("wrong_page", "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed.") };
-      if (/access to this page has been denied/i.test(document.title) || document.querySelector("[id^='px-captcha']")) return { error: fail("challenge", CHALLENGE) };
-      const config = window.__CONFIG__ || {};
-      const key = typeof config.defaultServicesApiKey === "string" ? config.defaultServicesApiKey : null;
-      if (!key) return { error: fail("site_error", "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed.") };
+    const AVAILABLE = /^(IN_STOCK|LIMITED_STOCK|PRE_ORDER_SELLABLE)$/;
+    const fail = (kind, message) => ({
+      status: "error",
+      error_kind: kind,
+      error_message: message
+    });
+    const cents = value =>
+      typeof value === "number" && isFinite(value)
+        ? Math.round(value * 100)
+        : null;
+    const decode = text =>
+      typeof text !== "string"
+        ? null
+        : text
+            .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+            .replace(/&#x([0-9a-f]+);/gi, (_, n) =>
+              String.fromCharCode(parseInt(n, 16))
+            )
+            .replace(/&quot;/g, "\"")
+            .replace(/&apos;/g, "'")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&reg;/g, "\u00ae")
+            .replace(/&trade;/g, "\u2122")
+            .replace(/&nbsp;/g, " ")
+            .replace(/&ndash;/g, "–")
+            .replace(/&mdash;/g, "—")
+            .replace(/&amp;/g, "&")
+            .replace(/\s+/g, " ")
+            .trim();
+    const validateInput = value => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return {
+          error: fail(
+            "invalid_input",
+            "Provide tcin and optionally quantity and fulfillment."
+          )
+        };
+      }
+      const names = Object.keys(value);
+      if (names.some(name => !["tcin", "quantity", "fulfillment"].includes(name))) {
+        return {
+          error: fail(
+            "invalid_input",
+            "Provide tcin and optionally quantity and fulfillment."
+          )
+        };
+      }
+      const tcin = typeof value.tcin === "string" ? value.tcin.trim() : "";
+      const quantity = value.quantity === undefined ? 1 : value.quantity;
+      const fulfillment = value.fulfillment === undefined ? "ship" : value.fulfillment;
+      if (!/^[0-9]{5,12}$/.test(tcin)) {
+        return { error: fail("invalid_input", "tcin must be 5 to 12 digits.") };
+      }
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
+        return {
+          error: fail("invalid_input", "quantity must be an integer from 1 to 10.")
+        };
+      }
+      if (fulfillment !== "ship" && fulfillment !== "pickup") {
+        return {
+          error: fail("invalid_input", "fulfillment must be ship or pickup.")
+        };
+      }
+      return { tcin, quantity, fulfillment };
+    };
+    const ensureSupportedPage = () => {
+      const isCheckout = /^\/checkout(\/|$)|^\/co-/i.test(location.pathname);
+      if (location.origin !== ORIGIN || isCheckout) {
+        return fail(
+          "wrong_page",
+          "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed."
+        );
+      }
+      return null;
+    };
+    const ensureNotBlocked = () => {
+      if (
+        /access to this page has been denied/i.test(document.title) ||
+        document.querySelector("[id^='px-captcha']")
+      ) {
+        return fail("challenge", CHALLENGE);
+      }
+      return null;
+    };
+    const parseCookies = () => {
       const cookies = {};
       for (const part of document.cookie.split(";")) {
-        const at = part.indexOf("=");
-        if (at < 1) continue;
-        const name = part.slice(0, at).trim();
-        let value = part.slice(at + 1).trim();
-        try { value = decodeURIComponent(value); } catch { /* keep the raw value */ }
+        const equalsAt = part.indexOf("=");
+        if (equalsAt < 1) continue;
+        const name = part.slice(0, equalsAt).trim();
+        let value = part.slice(equalsAt + 1).trim();
+        try {
+          value = decodeURIComponent(value);
+        } catch {
+          // Keep the raw cookie value when it is not URI-encoded.
+        }
         if (!(name in cookies)) cookies[name] = value;
       }
+      return cookies;
+    };
+    const parseFiats = cookies => {
       const fiats = {};
-      for (const part of (cookies.fiatsCookie || "").split("|")) { const m = /^(DS[INZ])_(.*)$/.exec(part); if (m) fiats[m[1]] = m[2]; }
-      const place = (cookies.GuestLocation || cookies.UserLocation || "").split("|");
-      const visitorId = cookies.visitorId || "";
-      if (!visitorId) return { error: fail("site_error", "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed.") };
-      if (requireStore && !/^\d+$/.test(fiats.DSI || "")) return { error: fail("no_store", "No Target store is selected in this browser session. Choose a store on target.com yourself; these tools never change the store or address.") };
-      // Only the session-type claim of the site's token is read; the token never leaves the page.
-      let kind = null;
-      try { kind = JSON.parse(atob((cookies.idToken || "").split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sut || null; } catch { /* no token yet */ }
-      const storeId = /^\d+$/.test(fiats.DSI || "") ? fiats.DSI : null;
-      const listed = ((window.__TGT_DATA__ || {}).serverLocationVariables || {}).store_ids;
-      const nearby = typeof listed === "string" && storeId && listed.split(",")[0] === storeId ? listed.split(",").filter(id => /^\d+$/.test(id)) : (storeId ? [storeId] : []);
+      for (const part of (cookies.fiatsCookie || "").split("|")) {
+        const match = /^(DS[INZ])_(.*)$/.exec(part);
+        if (!match) continue;
+        fiats[match[1]] = match[2];
+      }
+      return fiats;
+    };
+    const readLocation = cookies => {
+      const parts = (cookies.GuestLocation || cookies.UserLocation || "").split("|");
       return {
-        key, visitorId, nearby,
-        sessionType: kind === "G" ? "guest" : kind === "R" ? "registered" : "unknown",
-        store: storeId ? { store_id: storeId, name: fiats.DSN || null, postal_code: fiats.DSZ || null } : null,
-        location: { postal_code: /^\d{5}$/.test(place[0] || "") ? place[0] : null, latitude: place[1] || null, longitude: place[2] || null, state: place[3] || null }
+        postal_code: /^\d{5}$/.test(parts[0] || "") ? parts[0] : null,
+        latitude: parts[1] || null,
+        longitude: parts[2] || null,
+        state: parts[3] || null
+      };
+    };
+    const readNearbyStoreIds = storeId => {
+      if (!storeId) return [];
+      const listed =
+        ((window.__TGT_DATA__ || {}).serverLocationVariables || {}).store_ids;
+      if (typeof listed !== "string") return [storeId];
+      const storeIds = listed.split(",");
+      if (storeIds[0] !== storeId) return [storeId];
+      return storeIds.filter(id => /^\d+$/.test(id));
+    };
+    const readSessionContext = requireStore => {
+      const pageError = ensureSupportedPage();
+      if (pageError) return { error: pageError };
+      const challengeError = ensureNotBlocked();
+      if (challengeError) return { error: challengeError };
+
+      const config = window.__CONFIG__ || {};
+      const apiKey =
+        typeof config.defaultServicesApiKey === "string"
+          ? config.defaultServicesApiKey
+          : null;
+      if (!apiKey) {
+        return {
+          error: fail(
+            "site_error",
+            "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed."
+          )
+        };
+      }
+
+      const cookies = parseCookies();
+      const visitorId = cookies.visitorId || "";
+      if (!visitorId) {
+        return {
+          error: fail(
+            "site_error",
+            "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed."
+          )
+        };
+      }
+
+      const fiats = parseFiats(cookies);
+      const storeId = /^\d+$/.test(fiats.DSI || "") ? fiats.DSI : null;
+      if (requireStore && !storeId) {
+        return {
+          error: fail(
+            "no_store",
+            "No Target store is selected in this browser session. Choose a store on target.com yourself; these tools never change the store or address."
+          )
+        };
+      }
+
+      return {
+        key: apiKey,
+        visitorId,
+        nearby: readNearbyStoreIds(storeId),
+        store: storeId
+          ? {
+              store_id: storeId,
+              name: fiats.DSN || null,
+              postal_code: fiats.DSZ || null
+            }
+          : null,
+        location: readLocation(cookies)
       };
     };
     const call = async (url, method, body) => {
       const headers = { accept: "application/json" };
       if (body !== undefined) headers["content-type"] = "application/json";
-      if (url.indexOf("https://carts.target.com/") === 0) headers["x-application-name"] = "web";
-      const res = await fetch(url, { method: method || "GET", credentials: "include", headers, body: body === undefined ? undefined : JSON.stringify(body) });
-      const text = await res.text();
+      if (url.indexOf("https://carts.target.com/") === 0) {
+        headers["x-application-name"] = "web";
+      }
+      const response = await fetch(url, {
+        method: method || "GET",
+        credentials: "include",
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      const text = await response.text();
       let json = null;
-      try { json = text ? JSON.parse(text) : null; } catch { /* block pages are HTML */ }
-      return { status: res.status, json, challenge: json === null && /access to this page has been denied|perimeterx|px-captcha/i.test(text) };
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch {
+        json = null;
+      }
+      return {
+        status: response.status,
+        json,
+        challenge:
+          json === null &&
+          /access to this page has been denied|perimeterx|px-captcha/i.test(text)
+      };
     };
-    const blocked = r => r.challenge || r.status === 435 || r.status === 429 || (r.status === 403 && !r.json);
+    const blocked = result =>
+      result.challenge ||
+      result.status === 435 ||
+      result.status === 429 ||
+      (result.status === 403 && !result.json);
     const siteMessage = json => {
       if (!json || typeof json !== "object") return null;
-      const list = [].concat(json.errors || [], json.alerts || []).map(e => e && (e.message || e.alert_message || e.code || e.alert_code)).filter(m => typeof m === "string");
-      return list.length ? list.join("; ").slice(0, 300) : typeof json.message === "string" ? json.message.slice(0, 300) : null;
+      const messages = []
+        .concat(json.errors || [], json.alerts || [])
+        .map(entry =>
+          entry &&
+          (entry.message ||
+            entry.alert_message ||
+            entry.code ||
+            entry.alert_code)
+        )
+        .filter(message => typeof message === "string");
+      if (messages.length) return messages.join("; ").slice(0, 300);
+      return typeof json.message === "string"
+        ? json.message.slice(0, 300)
+        : null;
     };
     const redsky = async (path, params) => {
       const url = new URL(REDSKY + path);
-      for (const [name, value] of Object.entries(params)) if (value !== null && value !== undefined && value !== "") url.searchParams.set(name, String(value));
-      const r = await call(url.toString());
-      if (blocked(r)) return { error: fail("challenge", CHALLENGE) };
-      return r;
+      for (const [name, value] of Object.entries(params)) {
+        if (value === null || value === undefined || value === "") continue;
+        url.searchParams.set(name, String(value));
+      }
+      const result = await call(url.toString());
+      if (blocked(result)) return { error: fail("challenge", CHALLENGE) };
+      return result;
     };
-    const AVAILABLE = /^(IN_STOCK|LIMITED_STOCK|PRE_ORDER_SELLABLE)$/;
-    const fulfillmentFor = async (ctx, tcin) => {
-      const r = await redsky("product_fulfillment_v1", {
-        key: ctx.key, channel: "WEB", tcin, store_id: ctx.store.store_id, zip: ctx.location.postal_code || ctx.store.postal_code, state: ctx.location.state,
-        latitude: ctx.location.latitude, longitude: ctx.location.longitude, scheduled_delivery_store_id: ctx.store.store_id, required_store_id: ctx.store.store_id,
-        paid_membership: "false", base_membership: "false", card_membership: "false", visitor_id: ctx.visitorId
-      });
-      if (r.error) return r;
-      const f = r.json && r.json.data && r.json.data.product && r.json.data.product.fulfillment;
-      if (r.status === 404) return { error: fail("not_found", "Target has no item with tcin " + tcin + ".") };
-      if (r.status >= 300 || !f) return { error: fail("site_error", "Target's availability service answered HTTP " + r.status + (siteMessage(r.json) ? ": " + siteMessage(r.json) : "") + ".") };
-      const store = (f.store_options || []).find(s => String(s.location_id) === ctx.store.store_id) || {};
-      const ship = f.shipping_options || {};
-      const services = Array.isArray(ship.services) ? ship.services : [];
-      const base = services.find(s => s && s.is_base_shipping_method) || services[0] || {};
-      const status = value => typeof value === "string" ? value : null;
-      const shipping = { status: status(ship.availability_status), available: AVAILABLE.test(ship.availability_status || ""), min_delivery_date: base.min_delivery_date || null, max_delivery_date: base.max_delivery_date || null };
-      const pickup = { status: status((store.order_pickup || {}).availability_status), available: AVAILABLE.test((store.order_pickup || {}).availability_status || ""), pickup_date: (store.order_pickup || {}).pickup_date || null };
-      const position = ((r.json.data.product.store_positions || [])[0]) || null;
-      return {
-        fulfillment: {
-          store: ctx.store, sold_out: !!f.sold_out, shipping, pickup,
-          in_store: { status: status((store.in_store_only || {}).availability_status), available: AVAILABLE.test((store.in_store_only || {}).availability_status || ""), aisle: position && position.aisle !== undefined ? String(position.aisle) + (position.block ? position.block : "") : null },
-          same_day_delivery: { status: status((f.scheduled_delivery || {}).availability_status), available: AVAILABLE.test((f.scheduled_delivery || {}).availability_status || "") }
-        }
-      };
+    const formatServiceError = (label, result) => {
+      const message = siteMessage(result.json);
+      return (
+        "Target's " +
+        label +
+        " service answered HTTP " +
+        result.status +
+        (message ? ": " + message : "") +
+        "."
+      );
     };
-    const productFor = async (ctx, tcin) => {
-      const r = await redsky("pdp_client_v1", {
-        key: ctx.key, channel: "WEB", tcin, is_bot: "false", store_id: ctx.store.store_id, pricing_store_id: ctx.store.store_id, has_pricing_store_id: "true",
-        has_financing_options: "true", include_obsolete: "true", visitor_id: ctx.visitorId, skip_personalized: "true", skip_variation_hierarchy: "false",
-        page: "/p/A-" + tcin, zip: ctx.location.postal_code || ctx.store.postal_code, state: ctx.location.state, latitude: ctx.location.latitude, longitude: ctx.location.longitude
-      });
-      if (r.error) return r;
-      const product = r.json && r.json.data && r.json.data.product;
-      if (r.status === 404 || (r.status < 300 && !product)) return { error: fail("not_found", "Target has no item with tcin " + tcin + ".") };
-      if (r.status >= 300 || !product) return { error: fail("site_error", "Target's product service answered HTTP " + r.status + (siteMessage(r.json) ? ": " + siteMessage(r.json) : "") + ".") };
-      const children = Array.isArray(product.children) ? product.children : [];
+    const statusOrNull = value =>
+      typeof value === "string" ? value : null;
+    const isAvailable = value => AVAILABLE.test(value || "");
+    const baseShippingService = services => {
+      const list = Array.isArray(services) ? services : [];
+      return list.find(service => service && service.is_base_shipping_method) ||
+        list[0] ||
+        {};
+    };
+    const aisleText = position => {
+      if (!position || position.aisle === undefined) return null;
+      return String(position.aisle) + (position.block ? position.block : "");
+    };
+    const availabilityParams = (context, tcin) => ({
+      key: context.key,
+      channel: "WEB",
+      tcin,
+      store_id: context.store.store_id,
+      zip: context.location.postal_code || context.store.postal_code,
+      state: context.location.state,
+      latitude: context.location.latitude,
+      longitude: context.location.longitude,
+      scheduled_delivery_store_id: context.store.store_id,
+      required_store_id: context.store.store_id,
+      paid_membership: "false",
+      base_membership: "false",
+      card_membership: "false",
+      visitor_id: context.visitorId
+    });
+    const productParams = (context, tcin) => ({
+      key: context.key,
+      channel: "WEB",
+      tcin,
+      is_bot: "false",
+      store_id: context.store.store_id,
+      pricing_store_id: context.store.store_id,
+      has_pricing_store_id: "true",
+      has_financing_options: "true",
+      include_obsolete: "true",
+      visitor_id: context.visitorId,
+      skip_personalized: "true",
+      skip_variation_hierarchy: "false",
+      page: "/p/A-" + tcin,
+      zip: context.location.postal_code || context.store.postal_code,
+      state: context.location.state,
+      latitude: context.location.latitude,
+      longitude: context.location.longitude
+    });
+    const collectLeaves = hierarchy => {
       const leaves = [];
-      const walk = (nodes, attrs) => {
+      const walk = (nodes, attributes) => {
         for (const node of Array.isArray(nodes) ? nodes : []) {
           if (!node || typeof node.name !== "string") continue;
-          const next = Object.assign({}, attrs, { [node.name]: String(node.value) });
-          if (node.tcin) leaves.push({ tcin: String(node.tcin), attributes: next, url: node.buy_url || null, availability: node.availability || node.fulfillment || {} });
-          walk(node.variation_hierarchy, next);
+          const nextAttributes = Object.assign({}, attributes, {
+            [node.name]: String(node.value)
+          });
+          if (node.tcin) {
+            leaves.push({
+              tcin: String(node.tcin),
+              attributes: nextAttributes,
+              url: node.buy_url || null,
+              availability: node.availability || node.fulfillment || {}
+            });
+          }
+          walk(node.variation_hierarchy, nextAttributes);
         }
       };
-      walk(product.variation_hierarchy, {});
-      const isParent = String(product.tcin) === tcin && (children.length > 0 || leaves.length > 0);
-      const selected = String(product.tcin) === tcin ? product : children.find(c => c && String(c.tcin) === tcin);
-      if (!selected) return { error: fail("not_found", "Target returned item " + product.tcin + " for tcin " + tcin + " but not that variation.") };
-      const item = selected.item || {};
-      const family = product.item || {};
-      const priceOf = p => {
-        const price = (p && p.price) || {};
-        const text = typeof price.formatted_current_price === "string" ? price.formatted_current_price : null;
-        const first = text ? /\$([\d,]+(?:\.\d{1,2})?)/.exec(text) : null;
-        return {
-          current_cents: cents(price.current_retail ?? price.current_retail_min) ?? (first ? Math.round(Number(first[1].replace(/,/g, "")) * 100) : null),
-          regular_cents: cents(price.reg_retail ?? price.reg_retail_min), text, type: price.formatted_current_price_type || null, is_range: !!text && text.indexOf("-") !== -1
-        };
+      walk(hierarchy, {});
+      return leaves;
+    };
+    const priceOf = entry => {
+      const price = (entry && entry.price) || {};
+      const text =
+        typeof price.formatted_current_price === "string"
+          ? price.formatted_current_price
+          : null;
+      const firstAmount = text
+        ? /\$([\d,]+(?:\.\d{1,2})?)/.exec(text)
+        : null;
+      const parsedCurrent = firstAmount
+        ? Math.round(Number(firstAmount[1].replace(/,/g, "")) * 100)
+        : null;
+      return {
+        current_cents:
+          cents(price.current_retail ?? price.current_retail_min) ??
+          parsedCurrent,
+        regular_cents: cents(price.reg_retail ?? price.reg_retail_min),
+        text,
+        type: price.formatted_current_price_type || null,
+        is_range: !!text && text.indexOf("-") !== -1
       };
-      const limitOf = f => f && Number.isInteger(f.purchase_limit) ? f.purchase_limit : null;
-      const variants = leaves.map(leaf => {
-        const child = children.find(c => c && String(c.tcin) === leaf.tcin) || {};
-        const av = leaf.availability;
+    };
+    const purchaseLimitOf = fulfillment =>
+      fulfillment && Number.isInteger(fulfillment.purchase_limit)
+        ? fulfillment.purchase_limit
+        : null;
+    const buildThemes = variants => {
+      const themes = [];
+      for (const variant of variants) {
+        for (const [name, value] of Object.entries(variant.attributes)) {
+          let theme = themes.find(entry => entry.name === name);
+          if (!theme) {
+            theme = { name, values: [] };
+            themes.push(theme);
+          }
+          if (!theme.values.includes(value)) theme.values.push(value);
+        }
+      }
+      return themes;
+    };
+    const highlightsFrom = (familyItem, selectedItem) => {
+      const familyBullets = (familyItem.product_description || {}).soft_bullets || {};
+      const selectedBullets =
+        (selectedItem.product_description || {}).soft_bullets || {};
+      const bulletList = familyBullets.bullets || selectedBullets.bullets;
+      const bullets = Array.isArray(bulletList) ? bulletList : [];
+      return bullets
+        .filter(bullet => typeof bullet === "string")
+        .slice(0, 6)
+        .map(bullet => decode(bullet.replace(/<[^>]+>/g, "")).slice(0, 300));
+    };
+    const fulfillmentFor = async (context, tcin) => {
+      const result = await redsky(
+        "product_fulfillment_v1",
+        availabilityParams(context, tcin)
+      );
+      if (result.error) return result;
+
+      const product = result.json && result.json.data && result.json.data.product;
+      const fulfillment = product && product.fulfillment;
+      if (result.status === 404) {
         return {
-          tcin: leaf.tcin, attributes: leaf.attributes, price_cents: priceOf(child).current_cents,
-          orderable: !av.is_sold_out && !!(av.is_shipping_available || av.is_primary_store_available || av.is_backup_store_available || av.is_scheduled_delivery_available)
+          error: fail("not_found", "Target has no item with tcin " + tcin + ".")
+        };
+      }
+      if (result.status >= 300 || !fulfillment) {
+        return {
+          error: fail(
+            "site_error",
+            formatServiceError("availability", result)
+          )
+        };
+      }
+
+      const storeOption =
+        (fulfillment.store_options || []).find(
+          option => String(option.location_id) === context.store.store_id
+        ) || {};
+      const shippingOptions = fulfillment.shipping_options || {};
+      const baseShipping = baseShippingService(shippingOptions.services);
+      const storePosition = ((product.store_positions || [])[0]) || null;
+
+      return {
+        fulfillment: {
+          store: context.store,
+          sold_out: !!fulfillment.sold_out,
+          shipping: {
+            status: statusOrNull(shippingOptions.availability_status),
+            available: isAvailable(shippingOptions.availability_status),
+            min_delivery_date: baseShipping.min_delivery_date || null,
+            max_delivery_date: baseShipping.max_delivery_date || null
+          },
+          pickup: {
+            status: statusOrNull(
+              (storeOption.order_pickup || {}).availability_status
+            ),
+            available: isAvailable(
+              (storeOption.order_pickup || {}).availability_status
+            ),
+            pickup_date: (storeOption.order_pickup || {}).pickup_date || null
+          },
+          in_store: {
+            status: statusOrNull(
+              (storeOption.in_store_only || {}).availability_status
+            ),
+            available: isAvailable(
+              (storeOption.in_store_only || {}).availability_status
+            ),
+            aisle: aisleText(storePosition)
+          },
+          same_day_delivery: {
+            status: statusOrNull(
+              (fulfillment.scheduled_delivery || {}).availability_status
+            ),
+            available: isAvailable(
+              (fulfillment.scheduled_delivery || {}).availability_status
+            )
+          }
+        }
+      };
+    };
+    const productFor = async (context, tcin) => {
+      const result = await redsky("pdp_client_v1", productParams(context, tcin));
+      if (result.error) return result;
+
+      const product = result.json && result.json.data && result.json.data.product;
+      if (result.status === 404 || (result.status < 300 && !product)) {
+        return {
+          error: fail("not_found", "Target has no item with tcin " + tcin + ".")
+        };
+      }
+      if (result.status >= 300 || !product) {
+        return {
+          error: fail("site_error", formatServiceError("product", result))
+        };
+      }
+
+      const children = Array.isArray(product.children) ? product.children : [];
+      const leaves = collectLeaves(product.variation_hierarchy);
+      const isParent =
+        String(product.tcin) === tcin &&
+        (children.length > 0 || leaves.length > 0);
+      const selected =
+        String(product.tcin) === tcin
+          ? product
+          : children.find(child => child && String(child.tcin) === tcin);
+      if (!selected) {
+        return {
+          error: fail(
+            "not_found",
+            "Target returned item " +
+              product.tcin +
+              " for tcin " +
+              tcin +
+              " but not that variation."
+          )
+        };
+      }
+
+      const selectedItem = selected.item || {};
+      const familyItem = product.item || {};
+      const variants = leaves.map(leaf => {
+        const child =
+          children.find(entry => entry && String(entry.tcin) === leaf.tcin) || {};
+        const availability = leaf.availability;
+        return {
+          tcin: leaf.tcin,
+          attributes: leaf.attributes,
+          price_cents: priceOf(child).current_cents,
+          orderable:
+            !availability.is_sold_out &&
+            !!(
+              availability.is_shipping_available ||
+              availability.is_primary_store_available ||
+              availability.is_backup_store_available ||
+              availability.is_scheduled_delivery_available
+            )
         };
       });
-      const themes = [];
-      for (const v of variants) for (const [name, value] of Object.entries(v.attributes)) {
-        let theme = themes.find(t => t.name === name);
-        if (!theme) themes.push(theme = { name, values: [] });
-        if (!theme.values.includes(value)) theme.values.push(value);
-      }
-      const rating = ((product.ratings_and_reviews || {}).statistics || {}).rating || {};
-      const bulletList = (((family.product_description || {}).soft_bullets || (item.product_description || {}).soft_bullets || {}).bullets);
-      const bullets = Array.isArray(bulletList) ? bulletList : [];
+      const selectedLeaf = leaves.find(leaf => leaf.tcin === tcin);
+      const rating =
+        ((product.ratings_and_reviews || {}).statistics || {}).rating || {};
+
       return {
         product: {
-          tcin, parent_tcin: String(product.tcin) !== tcin || isParent ? String(product.tcin) : null, is_variation_parent: isParent,
-          title: decode((item.product_description || {}).title) || decode((family.product_description || {}).title) || "Untitled item",
-          brand: decode((item.primary_brand || family.primary_brand || {}).name) || null,
-          url: (item.enrichment || {}).buy_url || (family.enrichment || {}).buy_url || null,
-          image_url: (((item.enrichment || family.enrichment || {}).image_info || {}).primary_image || {}).url || null,
-          price: priceOf(selected), rating_average: typeof rating.average === "number" ? rating.average : null, rating_count: Number.isInteger(rating.count) ? rating.count : null,
-          purchase_limit: limitOf(item.fulfillment) ?? limitOf(family.fulfillment), is_marketplace: !!((item.fulfillment || family.fulfillment || {}).is_marketplace),
-          highlights: bullets.filter(b => typeof b === "string").slice(0, 6).map(b => decode(b.replace(/<[^>]+>/g, "")).slice(0, 300)),
-          selected_variation: (leaves.find(l => l.tcin === tcin) || {}).attributes || {},
-          variation_themes: themes, variants
+          tcin,
+          parent_tcin:
+            String(product.tcin) !== tcin || isParent
+              ? String(product.tcin)
+              : null,
+          is_variation_parent: isParent,
+          title:
+            decode((selectedItem.product_description || {}).title) ||
+            decode((familyItem.product_description || {}).title) ||
+            "Untitled item",
+          brand:
+            decode((selectedItem.primary_brand || familyItem.primary_brand || {}).name) ||
+            null,
+          url:
+            (selectedItem.enrichment || {}).buy_url ||
+            (familyItem.enrichment || {}).buy_url ||
+            null,
+          image_url:
+            (((selectedItem.enrichment || familyItem.enrichment || {}).image_info || {})
+              .primary_image || {}).url || null,
+          price: priceOf(selected),
+          rating_average:
+            typeof rating.average === "number" ? rating.average : null,
+          rating_count: Number.isInteger(rating.count) ? rating.count : null,
+          purchase_limit:
+            purchaseLimitOf(selectedItem.fulfillment) ??
+            purchaseLimitOf(familyItem.fulfillment),
+          is_marketplace:
+            !!((selectedItem.fulfillment || familyItem.fulfillment || {})
+              .is_marketplace),
+          highlights: highlightsFrom(familyItem, selectedItem),
+          selected_variation: (selectedLeaf || {}).attributes || {},
+          variation_themes: buildThemes(variants),
+          variants
         }
       };
     };
-    const CART_FIELDS = "field_groups=CART%2CCART_ITEMS%2CSUMMARY";
-    const line = item => {
-      const f = item.fulfillment || {};
-      const attrs = item.item_attributes || {};
+    const toLine = item => {
+      const fulfillment = item.fulfillment || {};
+      const attributes = item.item_attributes || {};
       return {
-        cart_item_id: String(item.cart_item_id), tcin: String(item.tcin), title: decode(attrs.description) || null, quantity: item.quantity,
-        unit_price_cents: cents(item.current_price ?? item.unit_price), list_price_cents: cents(item.list_price) || null,
-        fulfillment: { type: f.type || null, ship_method: f.ship_method || null, location_id: f.location_id ? String(f.location_id) : null, location_name: f.location_name || null },
-        availability_status: (item.inventory_info || {}).availability_status || null,
-        max_purchase_quantity: Number.isInteger(attrs.max_purchase_quantity) ? attrs.max_purchase_quantity : null
+        cart_item_id: String(item.cart_item_id),
+        tcin: String(item.tcin),
+        title: decode(attributes.description) || null,
+        quantity: item.quantity,
+        unit_price_cents: cents(item.current_price ?? item.unit_price),
+        list_price_cents: cents(item.list_price) || null,
+        fulfillment: {
+          type: fulfillment.type || null,
+          ship_method: fulfillment.ship_method || null,
+          location_id: fulfillment.location_id
+            ? String(fulfillment.location_id)
+            : null,
+          location_name: fulfillment.location_name || null
+        },
+        availability_status:
+          (item.inventory_info || {}).availability_status || null,
+        max_purchase_quantity: Number.isInteger(attributes.max_purchase_quantity)
+          ? attributes.max_purchase_quantity
+          : null
       };
     };
-    const readCart = async ctx => {
-      const r = await call(CARTS + "cart?cart_type=REGULAR&" + CART_FIELDS + "&key=" + encodeURIComponent(ctx.key));
-      if (blocked(r)) return { error: fail("challenge", CHALLENGE) };
-      // 204 means this session has never had a cart; it reads as an empty cart.
-      if (r.status === 204 || (r.status === 404 && !siteMessage(r.json))) return { cart: { id: null, lines: [], summary: null } };
-      if (r.status !== 200 || !r.json) return { error: fail("site_error", "Target's cart service answered HTTP " + r.status + (siteMessage(r.json) ? ": " + siteMessage(r.json) : "") + ". Nothing was changed.") };
-      return { cart: parseCart(r.json) };
+    const parseCart = json => {
+      const items = Array.isArray(json.cart_items) ? json.cart_items : [];
+      return {
+        id: json.cart_id ? String(json.cart_id) : null,
+        lines: items
+          .filter(
+            item =>
+              item &&
+              item.cart_item_id &&
+              item.tcin &&
+              Number.isInteger(item.quantity) &&
+              item.quantity > 0
+          )
+          .map(toLine),
+        summary: json.summary || null
+      };
     };
-    const parseCart = json => ({
-      id: json.cart_id ? String(json.cart_id) : null,
-      lines: (Array.isArray(json.cart_items) ? json.cart_items : []).filter(i => i && i.cart_item_id && i.tcin && Number.isInteger(i.quantity) && i.quantity > 0).map(line),
-      summary: json.summary || null
-    });
-    const units = cart => cart.lines.reduce((sum, l) => sum + l.quantity, 0);
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(k => !["tcin", "quantity", "fulfillment"].includes(k))) return fail("invalid_input", "Provide tcin and optionally quantity and fulfillment.");
-    const tcin = typeof input.tcin === "string" ? input.tcin.trim() : "";
-    const quantity = input.quantity === undefined ? 1 : input.quantity;
-    const method = input.fulfillment === undefined ? "ship" : input.fulfillment;
-    if (!/^[0-9]{5,12}$/.test(tcin)) return fail("invalid_input", "tcin must be 5 to 12 digits.");
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) return fail("invalid_input", "quantity must be an integer from 1 to 10.");
-    if (method !== "ship" && method !== "pickup") return fail("invalid_input", "fulfillment must be ship or pickup.");
+    const emptyCart = () => ({ id: null, lines: [], summary: null });
+    const readCart = async context => {
+      const url =
+        CARTS +
+        "cart?cart_type=REGULAR&" +
+        CART_FIELDS +
+        "&key=" +
+        encodeURIComponent(context.key);
+      const result = await call(url);
+      if (blocked(result)) return { error: fail("challenge", CHALLENGE) };
+      if (result.status === 204) return { cart: emptyCart() };
+      if (result.status === 404 && !siteMessage(result.json)) {
+        return { cart: emptyCart() };
+      }
+      if (result.status !== 200 || !result.json) {
+        return {
+          error: fail(
+            "site_error",
+            "Target's cart service answered HTTP " +
+              result.status +
+              (siteMessage(result.json)
+                ? ": " + siteMessage(result.json)
+                : "") +
+              ". Nothing was changed."
+          )
+        };
+      }
+      return { cart: parseCart(result.json) };
+    };
+    const cartUnits = cart =>
+      cart.lines.reduce((sum, line) => sum + line.quantity, 0);
+    const addBody = (tcin, quantity, method, storeId) => {
+      const body = {
+        cart_item: { item_channel_id: "10", tcin, quantity },
+        cart_type: "REGULAR",
+        channel_id: "10",
+        shopping_context: "DIGITAL"
+      };
+      if (method === "pickup") {
+        body.fulfillment = {
+          type: "PICKUP",
+          location_id: Number(storeId),
+          ship_method: "STORE_PICKUP"
+        };
+      }
+      return body;
+    };
+    const matchesLine = (line, tcin, method, storeId) =>
+      line.tcin === tcin &&
+      (method === "ship"
+        ? line.fulfillment.type === "SHIP"
+        : line.fulfillment.type === "PICKUP" &&
+          line.fulfillment.location_id === storeId);
+    const linesForMethod = (cart, tcin, method, storeId) =>
+      cart.lines.filter(line => matchesLine(line, tcin, method, storeId));
+    const quantitySum = lines =>
+      lines.reduce((sum, line) => sum + line.quantity, 0);
+    const pickChangedLine = (lines, existing) =>
+      lines.find(
+        line =>
+          !existing.some(
+            current =>
+              current.cart_item_id === line.cart_item_id &&
+              current.quantity === line.quantity
+          )
+      ) || lines[0];
+
+    const parsed = validateInput(input);
+    if (parsed.error) return parsed.error;
+
     try {
-      const ctx = session(true);
-      if (ctx.error) return ctx.error;
-      const found = await productFor(ctx, tcin);
+      const context = readSessionContext(true);
+      if (context.error) return context.error;
+
+      const found = await productFor(context, parsed.tcin);
       if (found.error) return found.error;
       const product = found.product;
+
       if (product.is_variation_parent) {
-        const sample = product.variants.filter(v => v.orderable).slice(0, 5).map(v => v.tcin + " (" + Object.values(v.attributes).join(", ") + ")").join("; ");
-        return fail("variant_required", tcin + " is an item family; choose one variation tcin with get_product" + (sample ? ", e.g. " + sample : "") + ". Nothing was added.");
+        const sample = product.variants
+          .filter(variant => variant.orderable)
+          .slice(0, 5)
+          .map(
+            variant =>
+              variant.tcin +
+              " (" +
+              Object.values(variant.attributes).join(", ") +
+              ")"
+          )
+          .join("; ");
+        return fail(
+          "variant_required",
+          parsed.tcin +
+            " is an item family; choose one variation tcin with get_product" +
+            (sample ? ", e.g. " + sample : "") +
+            ". Nothing was added."
+        );
       }
-      const f = await fulfillmentFor(ctx, tcin);
-      if (f.error) return f.error;
-      const option = method === "ship" ? f.fulfillment.shipping : f.fulfillment.pickup;
-      if (f.fulfillment.sold_out || !option.available) {
-        return fail("unavailable", product.title + " is not available for " + (method === "ship" ? "shipping" : "pickup at store " + ctx.store.store_id) + " (site status " + (option.status || "unknown") + "). Nothing was added.");
+
+      const fulfillmentResult = await fulfillmentFor(context, parsed.tcin);
+      if (fulfillmentResult.error) return fulfillmentResult.error;
+
+      const methodOption =
+        parsed.fulfillment === "ship"
+          ? fulfillmentResult.fulfillment.shipping
+          : fulfillmentResult.fulfillment.pickup;
+      if (fulfillmentResult.fulfillment.sold_out || !methodOption.available) {
+        return fail(
+          "unavailable",
+          product.title +
+            " is not available for " +
+            (parsed.fulfillment === "ship"
+              ? "shipping"
+              : "pickup at store " + context.store.store_id) +
+            " (site status " +
+            (methodOption.status || "unknown") +
+            "). Nothing was added."
+        );
       }
-      const before = await readCart(ctx);
+
+      const before = await readCart(context);
       if (before.error) return before.error;
-      const matches = l => l.tcin === tcin && (method === "ship" ? l.fulfillment.type === "SHIP" : l.fulfillment.type === "PICKUP" && l.fulfillment.location_id === ctx.store.store_id);
-      const existing = before.cart.lines.filter(matches);
-      const previous = existing.reduce((sum, l) => sum + l.quantity, 0);
-      const inCart = before.cart.lines.filter(l => l.tcin === tcin).reduce((sum, l) => sum + l.quantity, 0);
-      if (product.purchase_limit !== null && inCart + quantity > product.purchase_limit) {
-        return fail("quantity_limit", "Target allows at most " + product.purchase_limit + " of " + product.title + " per order and the cart already holds " + inCart + ". Nothing was added.");
+
+      const existing = linesForMethod(
+        before.cart,
+        parsed.tcin,
+        parsed.fulfillment,
+        context.store.store_id
+      );
+      const previousQuantity = quantitySum(existing);
+      const totalInCart = quantitySum(
+        before.cart.lines.filter(line => line.tcin === parsed.tcin)
+      );
+      if (
+        product.purchase_limit !== null &&
+        totalInCart + parsed.quantity > product.purchase_limit
+      ) {
+        return fail(
+          "quantity_limit",
+          "Target allows at most " +
+            product.purchase_limit +
+            " of " +
+            product.title +
+            " per order and the cart already holds " +
+            totalInCart +
+            ". Nothing was added."
+        );
       }
-      const body = { cart_item: { item_channel_id: "10", tcin, quantity }, cart_type: "REGULAR", channel_id: "10", shopping_context: "DIGITAL" };
-      if (method === "pickup") body.fulfillment = { type: "PICKUP", location_id: Number(ctx.store.store_id), ship_method: "STORE_PICKUP" };
-      const r = await call(CARTS + "cart_items?" + CART_FIELDS + "&key=" + encodeURIComponent(ctx.key), "POST", body);
-      if (blocked(r)) return fail("challenge", CHALLENGE + " The add may not have been applied; read the cart with get_cart before trying again.");
-      if (r.status >= 400) return fail(r.status === 400 || r.status === 422 ? "unavailable" : "site_error", "Target refused the add (HTTP " + r.status + (siteMessage(r.json) ? ": " + siteMessage(r.json) : "") + "). Read the cart with get_cart before retrying.");
-      let after = r.json && Array.isArray(r.json.cart_items) ? parseCart(r.json) : null;
-      if (!after || !after.lines.some(matches)) {
-        const reread = await readCart(ctx);
+
+      const addResult = await call(
+        CARTS +
+          "cart_items?" +
+          CART_FIELDS +
+          "&key=" +
+          encodeURIComponent(context.key),
+        "POST",
+        addBody(
+          parsed.tcin,
+          parsed.quantity,
+          parsed.fulfillment,
+          context.store.store_id
+        )
+      );
+      if (blocked(addResult)) {
+        return fail(
+          "challenge",
+          CHALLENGE +
+            " The add may not have been applied; read the cart with get_cart before trying again."
+        );
+      }
+      if (addResult.status >= 400) {
+        return fail(
+          addResult.status === 400 || addResult.status === 422
+            ? "unavailable"
+            : "site_error",
+          "Target refused the add (HTTP " +
+            addResult.status +
+            (siteMessage(addResult.json)
+              ? ": " + siteMessage(addResult.json)
+              : "") +
+            "). Read the cart with get_cart before retrying."
+        );
+      }
+
+      let after =
+        addResult.json && Array.isArray(addResult.json.cart_items)
+          ? parseCart(addResult.json)
+          : null;
+      if (
+        !after ||
+        !after.lines.some(line =>
+          matchesLine(
+            line,
+            parsed.tcin,
+            parsed.fulfillment,
+            context.store.store_id
+          )
+        )
+      ) {
+        const reread = await readCart(context);
         if (reread.error) return reread.error;
         after = reread.cart;
       }
-      const lines = after.lines.filter(matches);
-      const total = lines.reduce((sum, l) => sum + l.quantity, 0);
-      if (total !== previous + quantity) {
-        return fail("site_error", "Target accepted the request but the cart shows " + total + " of " + product.title + " for " + method + " instead of " + (previous + quantity) + ". Inspect the cart with get_cart before retrying.");
+
+      const matchingLines = linesForMethod(
+        after,
+        parsed.tcin,
+        parsed.fulfillment,
+        context.store.store_id
+      );
+      const totalQuantity = quantitySum(matchingLines);
+      if (totalQuantity !== previousQuantity + parsed.quantity) {
+        return fail(
+          "site_error",
+          "Target accepted the request but the cart shows " +
+            totalQuantity +
+            " of " +
+            product.title +
+            " for " +
+            parsed.fulfillment +
+            " instead of " +
+            (previousQuantity + parsed.quantity) +
+            ". Inspect the cart with get_cart before retrying."
+        );
       }
-      const target = lines.find(l => !existing.some(e => e.cart_item_id === l.cart_item_id && e.quantity === l.quantity)) || lines[0];
+
+      const targetLine = pickChangedLine(matchingLines, existing);
       return {
-        status: "ok", cart_id: after.id || before.cart.id || "unknown", cart_item_id: target.cart_item_id, tcin, title: target.title || product.title, fulfillment: method,
-        store_id: method === "pickup" ? ctx.store.store_id : null, previous_quantity: previous, quantity: target.quantity, unit_price_cents: target.unit_price_cents, items_quantity: units(after)
+        status: "ok",
+        cart_id: after.id || before.cart.id || "unknown",
+        cart_item_id: targetLine.cart_item_id,
+        tcin: parsed.tcin,
+        title: targetLine.title || product.title,
+        fulfillment: parsed.fulfillment,
+        store_id:
+          parsed.fulfillment === "pickup" ? context.store.store_id : null,
+        previous_quantity: previousQuantity,
+        quantity: targetLine.quantity,
+        unit_price_cents: targetLine.unit_price_cents,
+        items_quantity: cartUnits(after)
       };
     } catch (error) {
-      return fail("site_error", "Request failed: " + (error && error.message ? error.message : String(error)) + ". Read the cart with get_cart before retrying.");
+      return fail(
+        "site_error",
+        "Request failed: " +
+          (error && error.message ? error.message : String(error)) +
+          ". Read the cart with get_cart before retrying."
+      );
     }
   }
 }]
