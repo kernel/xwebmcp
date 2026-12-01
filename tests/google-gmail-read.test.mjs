@@ -32,7 +32,7 @@ function seeded() {
 test("all 24 Gmail tools are registered as page tools on mail.google.com with the official annotations", () => {
   assert.deepEqual([...GMAIL_TOOLS].sort(), Object.keys(OFFICIAL).sort());
   for (const name of GMAIL_TOOLS) {
-    const entry = registry.tools.find(candidate => candidate.domain === "google.com" && candidate.tool === name);
+    const entry = registry.tools.find(candidate => candidate.domain === "mail.google.com" && candidate.tool === name);
     const { kind, match, tool, execute } = definition(name);
     assert.equal(kind, "page", name);
     assert.equal(entry.kind, "page", name);

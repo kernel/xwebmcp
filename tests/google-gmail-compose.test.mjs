@@ -34,7 +34,7 @@ test("the five compose tools are page tools on mail.google.com with the official
   assert.deepEqual([...GMAIL_UI_TOOLS].sort(), [...COMPOSE_TOOLS, "create_filter"].sort());
   const properties = name => Object.keys(definition(name).tool.inputSchema.properties).sort();
   for (const name of GMAIL_UI_TOOLS) {
-    const entry = registry.tools.find(candidate => candidate.domain === "google.com" && candidate.tool === name);
+    const entry = registry.tools.find(candidate => candidate.domain === "mail.google.com" && candidate.tool === name);
     const { kind, match, tool, execute } = definition(name);
     assert.deepEqual([kind, entry.kind, match.url_patterns, entry.url_patterns], ["page", "page", ["https://mail.google.com/*"], ["https://mail.google.com/*"]], name);
     assert.match(entry.url_patterns_reason, /mail\.google\.com/);
@@ -70,7 +70,7 @@ test("the five compose tools are page tools on mail.google.com with the official
 test("the compose library never hands HTML to a Trusted Types sink and each tool inlines the committed snippets", () => {
   assert.doesNotMatch(uiLibrarySource.replace(/^\s*\/\/.*$/gm, ""), /innerHTML|outerHTML|insertAdjacentHTML|DOMParser|execCommand|document\.write/);
   for (const name of GMAIL_UI_TOOLS) {
-    const source = readFileSync(new URL(`../domains/google.com/${name}.js`, import.meta.url), "utf8");
+    const source = readFileSync(new URL(`../domains/mail.google.com/${name}.js`, import.meta.url), "utf8");
     for (const snippet of ["lib/google-gmail-schema.js", "lib/google-gmail-ui-schema.js", "lib/google-gmail.js", "lib/google-gmail-ui.js"]) assert.ok(source.includes("// @xwebmcp-inline " + snippet), `${name} inlines ${snippet}`);
     assert.ok(source.indexOf("// @xwebmcp-inline lib/google-gmail.js") < source.indexOf("// @xwebmcp-inline lib/google-gmail-ui.js"), name);
   }

@@ -9,9 +9,9 @@ export const registry = JSON.parse(readFileSync(new URL("../registry.json", impo
 // The tools that work Gmail's compose and filter controls in the page (tested with google-gmail-ui-page.mjs), and
 // the tools that only make Gmail's own requests.
 export const GMAIL_UI_TOOLS = ["create_draft", "create_filter", "forward", "reply", "send_message", "update_draft"];
-const MAIL_TOOLS = registry.tools.filter(entry => entry.domain === "google.com" && entry.url_patterns[0] === "https://mail.google.com/*").map(entry => entry.tool);
+const MAIL_TOOLS = registry.tools.filter(entry => entry.domain === "mail.google.com").map(entry => entry.tool);
 export const GMAIL_TOOLS = MAIL_TOOLS.filter(name => !GMAIL_UI_TOOLS.includes(name));
-const sources = Object.fromEntries(MAIL_TOOLS.map(name => [name, readFileSync(new URL(`../domains/google.com/${name}.js`, import.meta.url), "utf8")]));
+const sources = Object.fromEntries(MAIL_TOOLS.map(name => [name, readFileSync(new URL(`../domains/mail.google.com/${name}.js`, import.meta.url), "utf8")]));
 // The tool's metadata as plain data of this realm, plus its execute function.
 export const definition = name => {
   const [tool] = runInNewContext(`(${sources[name].trim()})`, { URL });
