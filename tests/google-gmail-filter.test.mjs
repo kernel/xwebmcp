@@ -150,8 +150,15 @@ test("after Google's check is answered Cancel, only a filter list that was read 
   ({ box, gmail, call } = asked(state => { state.gmail.knobs.hangsReads = true; }));
   const started = gmail.clock.now;
   result = failed(await call(CATEGORIZE), "outcome_unknown", /pressed once.*Gmail said: "We need to verify/s);
-  assert.doesNotMatch(result.error_message, /No filter was created/);
+  assert.doesNotMatch(result.error_message, /No filter was created|does show/);
   assert.deepEqual([gmail.log.at(-1), gmail.clock.now - started < 20000], ["dialog:Cancel", true]);
+  // A new filter seen before the check came up is still named when the list cannot be read after the Cancel, and
+  // when the dialog is not Google's check at all.
+  for (const text of ["We need to verify it’s you to continue", "Something else came up."]) {
+    ({ box, gmail, call } = seeded({ on: event => { if (event === "filter") { box.filters.push(filter("z000000999*8", "other", ["other@example.com", null, null, null, null, 0, null, 0, [null, 0, 0]], { 3: 1 })); gmail.later(2000, () => { gmail.knobs.hangsReads = true; gmail.dialog(text, ["Cancel", "Continue"]); }); } }, filterWorks: false }));
+    result = failed(await call(SIMPLE), "outcome_unknown", /does show 1 new filter\(s\) \(z000000999\*8\)/);
+    assert.doesNotMatch(result.error_message, /No filter was created/);
+  }
   // The caller cancels while that list is being read: the press had happened, so the outcome is unknown.
   const controller = new AbortController();
   ({ box, gmail, call } = asked(state => { state.gmail.knobs.hangsReads = true; state.gmail.later(1500, () => controller.abort()); }));
@@ -197,7 +204,8 @@ test("only the filter that stores what was asked for is reported: another new fi
   for (const [input, knobs] of [
     [SIMPLE, { storesOther: { 4: 1 } }], [SIMPLE, { storesOther: { 3: 0 } }], [SIMPLE, { storesOther: { 11: 2 } }], [SIMPLE, { storesOther: { 11: 1 } }], [SIMPLE, { storesOther: { 5: "^x_1" } }],
     [SIMPLE, { storesOther: { 6: 1 } }], [SIMPLE, { storesOther: { 7: 1 } }], [SIMPLE, { storesOther: { 9: 2 } }], [SIMPLE, { storesOther: { 12: 1 } }], [SIMPLE, { storesOther: { 13: "^smartlabel_social" } }], [SIMPLE, { storesOther: { 8: 1 } }], [SIMPLE, { storesOther: { 14: "x@example.com" } }],
-    [SIMPLE, { storesOther: { 2: criteriaOf("billing@example.com", [777, 1, 2]) } }],
+    [SIMPLE, { storesOther: { 2: criteriaOf("billing@example.com", [777, 1, 2]) } }], [SIMPLE, { storesOther: { 2: criteriaOf("billing@example.com", [0, 0, 2]) } }], [SIMPLE, { storesOther: { 2: criteriaOf("billing@example.com", [0, 1, 2]) } }],
+    [{ criteria: { from: "billing@example.com", size: 0, size_comparison: "LARGER" }, action: SIMPLE.action }, { storesOther: { 2: criteriaOf("billing@example.com", [null, 0, 0]) } }],
     // The size is read from the stored condition itself (bytes, direction, unit), not from the filter's wording:
     // megabytes instead of bytes, smaller instead of larger, or another number are other filters.
     [{ criteria: { from: "billing@example.com", size: 500, size_comparison: "LARGER" }, action: SIMPLE.action }, { storesOther: { 2: criteriaOf("billing@example.com", [500, 0, 0]) } }],

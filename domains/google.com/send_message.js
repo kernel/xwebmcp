@@ -1611,7 +1611,8 @@
           // What the mailbox's filter list shows that was not there before: the ids of the new filters, and the one of
           // them, if exactly one, that is this call's filter. Undefined when the list could not be read. This call's
           // filter stores exactly what was asked for and nothing else: the criteria fields, the size condition as
-          // [bytes, 1 for smaller or 0 for larger, 2 for the unit bytes] or none, and each action in its own slot of the
+          // [bytes, 1 for smaller or 0 for larger, 2 for the unit bytes] or with no number at all (zero bytes is a
+          // size condition like any other), and each action in its own slot of the
           // record: mark as read, star, the label, skip the Inbox, delete, 1 or 2 for always or never important, the
           // category. How "never send to Spam" is stored was not observed (it is in one of the slots otherwise left
           // empty), so a filter asked to do that cannot be recognised, and no filter counts that has such a slot set.
@@ -1619,7 +1620,7 @@
           const mine = record => {
             const c = Array.isArray(record[2]) ? record[2] : [], stored = Array.isArray(c[8]) ? c[8] : [], asked = name => plan.checks.includes(name);
             return [plan.from, plan.to, plan.subject, plan.has, plan.hasnot].every((value, index) => (c[index] || "") === value) && (c[5] === 1) === plan.attach
-              && (plan.size === null ? empty(stored[0]) : stored[0] === plan.size && stored[1] === (plan.larger ? 0 : 1) && stored[2] === 2)
+              && (plan.size === null ? stored[0] === null || stored[0] === undefined : stored[0] === plan.size && stored[1] === (plan.larger ? 0 : 1) && stored[2] === 2)
               && [[3, "Mark as read"], [4, "Star it"], [6, "Skip the Inbox (Archive it)"], [7, "Delete it"]].every(([slot, name]) => (asked(name) ? record[slot] === 1 : empty(record[slot])))
               && (record[5] || null) === plan.label && (record[13] || null) === plan.category_label
               && (asked("Always mark it as important") ? record[11] === 1 : asked("Never mark it as important") ? record[11] === 2 : empty(record[11]))
@@ -1638,12 +1639,14 @@
             // to this press and that only a person can pass. It is answered Cancel, and the filter list, read within
             // the call's time like every other read, then says whether anything was created after all: nothing new means
             // no filter. Any other dialog is left alone, with the outcome unknown.
-            seen = /verify it.s you/i.test(dialog) && await gmuCancelDialogs(run) ? await gmuUntil(run, listed, 8000, 600) : null;
-            if (seen && !seen.fresh.length) {
+            const after = /verify it.s you/i.test(dialog) && await gmuCancelDialogs(run) ? await gmuUntil(run, listed, 8000, 600) : null;
+            if (after && !after.fresh.length) {
               gmuRestore(run);
               gmStop("not_authenticated", "Gmail did not create the filter. It said: \"" + dialog + "\", which was answered Cancel. This is Google's own sign-in check before a filter change, which only a person can pass: ask the user to create or edit a filter by hand in this tab once, then call again." + GMU_FILTER_UNTOUCHED);
             }
-            created = seen ? seen.record : null;
+            // Without that read nothing is decided; what an earlier read saw is still named in the error below.
+            created = after ? after.record : null;
+            seen = after || seen;
           }
           if (!created) {
             gmStop("outcome_unknown", "\"Create filter\" was pressed once, but the mailbox's filter list did not show a new filter that stores exactly what was asked for within the wait" + (dialog ? " (Gmail said: \"" + dialog + "\")" : "")
