@@ -140,8 +140,9 @@ export class FakeGmail {
       sendWorks: true, sendDelay: 0, sendDialog: null, sendIgnored: false,
       expandOnlyLast: true, offersReply: true, answersOther: false, opensCompose: true, unfoldsQuote: true,
       filterWorks: true, filterDelay: 0, verifyOnCategory: false, storesOther: null,
-      // Called as on(event, compose) when the page takes a paste into the editor ("paste"), starts an upload
-      // ("upload"), is asked to send ("send") or stores a filter ("filter").
+      // Called as on(event, compose, detail) when the page takes a paste into a recipient field ("recipients", with
+      // the row's kind) or into the editor ("paste"), starts an upload ("upload"), is asked to send ("send"),
+      // stores a filter ("filter"), or a request is made to Gmail ("request").
       on: () => {}, hangsReads: false, staleCriteria: null, extraCriterion: null, alsoApplyTicked: false, sizeKeepsUnit: false,
       ...knobs
     };
@@ -171,7 +172,7 @@ export class FakeGmail {
     this.window = context.window = this.window || context.window;
     // Requests to Gmail that never come back.
     const fetch = context.fetch;
-    context.fetch = (...args) => (this.knobs.hangsReads ? new Promise(() => {}) : fetch(...args));
+    context.fetch = (...args) => { this.knobs.on("request", null); return this.knobs.hangsReads ? new Promise(() => {}) : fetch(...args); };
     context.window.getSelection = () => this.selection;
     context.window.confirm = message => { this.nativeConfirms.push(String(message)); return true; };
     context.window.alert = message => { this.nativeConfirms.push(String(message)); };
@@ -278,6 +279,7 @@ export class FakeGmail {
         event.preventDefault();
         for (const address of event.clipboardData.getData("text/plain").split(/[\s,;]+/).filter(Boolean)) addChip(kind, address);
         if (this.knobs.strayRecipientText) field.value = "left-over";
+        this.knobs.on("recipients", compose, kind);
         edited(false);
       });
       // Typed text entered with Enter becomes whatever contact Gmail's suggestions put first.
@@ -540,21 +542,26 @@ export class FakeGmail {
       this.created = { params: params.toString(), ticked: names.filter(name => boxes[name].checked), label: label.chosen, category: category.chosen };
       // Google asks who is there before it lets a filter categorize mail.
       if (this.knobs.verifyOnCategory && boxes["Categorize as:"].checked) {
-        this.dialog("We need to verify it’s you to continueFollow the steps in the secure Google verification popup once you click continue", ["Cancel", "Continue"], name => { if (name === "Continue") this.store(panel, params, boxes, label, back); });
+        this.dialog("We need to verify it’s you to continueFollow the steps in the secure Google verification popup once you click continue", ["Cancel", "Continue"], name => { if (name === "Continue") this.store(panel, params, boxes, label, category, back); });
         return;
       }
-      if (this.knobs.filterDelay) this.later(this.knobs.filterDelay, () => this.store(panel, params, boxes, label, back)); else this.store(panel, params, boxes, label, back);
+      if (this.knobs.filterDelay) this.later(this.knobs.filterDelay, () => this.store(panel, params, boxes, label, category, back)); else this.store(panel, params, boxes, label, category, back);
     }));
   }
-  store(panel, params, boxes, label, back) {
+  store(panel, params, boxes, label, category, back) {
     this.knobs.on("filter", null);
     if (this.knobs.filterWorks) {
       const record = new Array(17).fill(null);
       const id = "z000000" + this.clock.now + "*" + (++this.decimal);
       const labelRecord = this.box.labels.find(found => found[1] === label.chosen);
-      record[0] = id; record[1] = "criteria" + (params.get("size") ? " " + (params.get("sizeoperator") === "s_ss" ? "smaller" : "larger") + ":" + params.get("size") : ""); record[2] = [params.get("from"), params.get("to"), params.get("subject"), params.get("has"), params.get("hasnot"), params.get("attach") ? 1 : null, null, 0];
-      record[3] = boxes["Mark as read"].checked ? 1 : 0; record[4] = boxes["Star it"].checked ? 1 : 0; record[5] = boxes["Apply the label:"].checked && labelRecord ? labelRecord[0] : null;
-      record[6] = boxes["Skip the Inbox (Archive it)"].checked ? 1 : 0; record[7] = boxes["Delete it"].checked ? 1 : 0; record[11] = boxes["Never mark it as important"].checked ? 2 : null; record[16] = "^}q";
+      const size = params.get("size"), smaller = params.get("sizeoperator") === "s_ss", ticked = name => boxes[name].checked;
+      record[0] = id; record[1] = "criteria" + (size ? " " + (smaller ? "smaller" : "larger") + ":" + size : "");
+      record[2] = [params.get("from"), params.get("to"), params.get("subject"), params.get("has"), params.get("hasnot"), params.get("attach") ? 1 : 0, null, 0, size ? [Number(size), smaller ? 1 : 0, params.get("sizeunit") === "s_sb" ? 2 : 0] : [null, 0, 0]];
+      record[3] = ticked("Mark as read") ? 1 : 0; record[4] = ticked("Star it") ? 1 : 0; record[5] = ticked("Apply the label:") && labelRecord ? labelRecord[0] : null;
+      record[6] = ticked("Skip the Inbox (Archive it)") ? 1 : 0; record[7] = ticked("Delete it") ? 1 : 0; record[9] = ticked("Never send it to Spam") ? 2 : null;
+      record[11] = ticked("Always mark it as important") ? 1 : ticked("Never mark it as important") ? 2 : null;
+      record[13] = ticked("Categorize as:") ? { Primary: "^smartlabel_personal", Social: "^smartlabel_social", Updates: "^smartlabel_notification", Forums: "^smartlabel_group", Promotions: "^smartlabel_promo" }[category.chosen] || null : null;
+      record[16] = "^}q";
       Object.assign(record, this.knobs.storesOther || {});
       this.box.filters.push(record);
     }

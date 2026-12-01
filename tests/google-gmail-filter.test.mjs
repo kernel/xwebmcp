@@ -107,6 +107,14 @@ test("the filter is not created when Gmail understood other criteria than the re
   assert.deepEqual([gmail.log, box.filters.length], [["criteria"], 1]);
 });
 
+test("every action is confirmed in the slot Gmail stores it in", async () => {
+  for (const action of [{ remove_label_ids: ["INBOX"] }, { add_label_ids: ["TRASH"] }, { remove_label_ids: ["SPAM"] }, { add_label_ids: ["IMPORTANT"] }, { remove_label_ids: ["IMPORTANT"] }, { add_label_ids: ["CATEGORY_FORUMS"] }, { add_label_ids: ["STARRED", "Label_1"], remove_label_ids: ["UNREAD"] }]) {
+    const { box, call } = seeded();
+    const result = ok(await call({ criteria: { subject: "Stored as asked", query: "larger:10M" }, action }));
+    assert.equal(result.id, box.filters.at(-1)[0], JSON.stringify(action));
+  }
+});
+
 test("Google's verify-it's-you check is answered Cancel and reported as something only a person can pass", async () => {
   const { box, gmail, call } = seeded({ verifyOnCategory: true });
   const result = failed(await call({ criteria: SIMPLE.criteria, action: { add_label_ids: ["CATEGORY_SOCIAL"] } }), "not_authenticated", /did not create the filter.*verify it’s you.*answered Cancel.*only a person can pass.*No filter was created/s);
@@ -132,6 +140,10 @@ test("Create filter is not pressed with a dialog in the way, and a failure after
   gmail.dialog("Your storage is almost full.", ["OK"]);
   failed(await call(SIMPLE), "site_error", /showing a dialog.*No filter was created/s);
   assert.deepEqual([gmail.log, box.filters.length, gmail.hash, gmail.panel], [["criteria"], 1, "#inbox", null]);
+  // A dialog that comes up after the press and is not Google's sign-in check is left alone, its Cancel included.
+  ({ box, gmail, call } = seeded({ filterWorks: false, on: event => { if (event === "filter") gmail.dialog("Something went wrong.", ["Cancel", "Retry"]); } }));
+  failed(await call(SIMPLE), "outcome_unknown", /did not show the new filter.*Gmail said: "Something went wrong\.CancelRetry"/s);
+  assert.deepEqual(gmail.log, ["criteria", "create-filter"]);
   ({ box, gmail, call } = seeded());
   gmail.store = () => { throw new TypeError("page script failed"); };
   const result = failed(await call(SIMPLE), "outcome_unknown", /failed unexpectedly after Gmail had been asked to go ahead.*list_filters/s);
@@ -144,10 +156,18 @@ test("only the filter that stores what was asked for is reported: another new fi
   let { box, gmail, call } = seeded({ filterWorks: false, on: event => { if (event === "filter") box.filters.push(filter("z000000999*1", "from:(other@example.com)", ["other@example.com", null, null, null, null, null], { 3: 1 })); } });
   failed(await call(SIMPLE), "outcome_unknown", /did not show the new filter/);
   assert.equal(box.filters.length, 2);
-  // Nor is a new filter with the requested criteria but other stored actions (here it also stars), another size
-  // condition, or another label.
+  // Nor is a new filter with the requested criteria but other stored actions (one more, one fewer, or another one:
+  // it also stars, archives, deletes, never sends to Spam, categorizes, ...), another size condition, a size
+  // condition nobody asked for, or another label.
+  const criteriaOf = (from, size) => [from, null, null, null, null, 0, null, 0, size];
   for (const [input, knobs] of [
-    [SIMPLE, { storesOther: { 4: 1 } }], [SIMPLE, { storesOther: { 3: 0 } }], [SIMPLE, { storesOther: { 11: 2 } }], [SIMPLE, { storesOther: { 5: "^x_1" } }],
+    [SIMPLE, { storesOther: { 4: 1 } }], [SIMPLE, { storesOther: { 3: 0 } }], [SIMPLE, { storesOther: { 11: 2 } }], [SIMPLE, { storesOther: { 11: 1 } }], [SIMPLE, { storesOther: { 5: "^x_1" } }],
+    [SIMPLE, { storesOther: { 6: 1 } }], [SIMPLE, { storesOther: { 7: 1 } }], [SIMPLE, { storesOther: { 9: 2 } }], [SIMPLE, { storesOther: { 12: 1 } }], [SIMPLE, { storesOther: { 13: "^smartlabel_social" } }], [SIMPLE, { storesOther: { 8: 1 } }], [SIMPLE, { storesOther: { 14: "x@example.com" } }],
+    [SIMPLE, { storesOther: { 2: criteriaOf("billing@example.com", [777, 1, 2]) } }], [SIMPLE, { storesOther: { 1: "criteria smaller:777" } }],
+    [{ criteria: { from: "billing@example.com", size: 500, size_comparison: "LARGER" }, action: SIMPLE.action }, { storesOther: { 2: criteriaOf("billing@example.com", [500, 0, 0]) } }],
+    [{ criteria: SIMPLE.criteria, action: { add_label_ids: ["IMPORTANT"] } }, { storesOther: { 11: 2 } }], [{ criteria: SIMPLE.criteria, action: { remove_label_ids: ["IMPORTANT"] } }, { storesOther: { 11: 1 } }],
+    [{ criteria: SIMPLE.criteria, action: { add_label_ids: ["CATEGORY_SOCIAL"] } }, { storesOther: { 13: "^smartlabel_promo" } }], [{ criteria: SIMPLE.criteria, action: { remove_label_ids: ["SPAM"] } }, { storesOther: { 9: null } }],
+    [{ criteria: SIMPLE.criteria, action: { remove_label_ids: ["INBOX"] } }, { storesOther: { 6: 0 } }], [{ criteria: SIMPLE.criteria, action: { add_label_ids: ["TRASH"] } }, { storesOther: { 7: 0 } }],
     [{ criteria: { from: "billing@example.com", size: 500, size_comparison: "LARGER" }, action: SIMPLE.action }, { storesOther: { 1: "criteria larger:5000" } }],
     [{ criteria: SIMPLE.criteria, action: { add_label_ids: ["Label_2"] } }, { storesOther: { 5: "^x_1" } }]
   ]) {
@@ -157,7 +177,7 @@ test("only the filter that stores what was asked for is reported: another new fi
     assert.deepEqual([gmail.log, box.filters.length], [["criteria", "create-filter"], 2]);
   }
   // Two new filters that both match cannot be told apart either.
-  ({ box, gmail, call } = seeded({ on: event => { if (event === "filter") box.filters.push(filter("z000000999*2", "criteria", ["billing@example.com", null, null, null, null, null, null, 0], { 3: 1 })); } }));
+  ({ box, gmail, call } = seeded({ on: event => { if (event === "filter") box.filters.push(filter("z000000999*2", "criteria", criteriaOf("billing@example.com", [null, 0, 0]), { 3: 1 })); } }));
   failed(await call(SIMPLE), "outcome_unknown");
   assert.equal(box.filters.length, 3);
 });

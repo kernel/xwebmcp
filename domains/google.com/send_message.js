@@ -894,15 +894,22 @@
         gmStop("canceled", "The call was canceled before Gmail was asked to send anything or to create a filter; neither was done.");
       };
       // Polls probe until it returns something truthy; null when ms, or the call's whole time budget, runs out first.
-      // A probe that is still waiting for Gmail when the time is up is left behind, so no wait outlasts the budget.
+      // A probe that is still waiting for Gmail when the time is up, or when the call is canceled, is left behind: no
+      // wait outlasts the budget, and a cancel is acted on at once, before anything the probe returned is used.
       const gmuUntil = async (run, probe, ms, step = 150) => {
         const end = Math.min(Date.now() + ms, run.end);
         for (;;) {
           gmuCheck(run);
           const look = Promise.resolve().then(probe);
           look.catch(() => {});
-          let timer = null;
-          const value = await Promise.race([look, new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, end - Date.now()), null); })]).finally(() => clearTimeout(timer));
+          let timer = null, wake = null;
+          const over = new Promise(resolve => {
+            wake = () => resolve(null);
+            timer = setTimeout(wake, Math.max(0, end - Date.now()));
+            if (run.signal) run.signal.addEventListener("abort", wake, { once: true });
+          });
+          const value = await Promise.race([look, over]).finally(() => { clearTimeout(timer); if (run.signal) run.signal.removeEventListener("abort", wake); });
+          gmuCheck(run);
           if (value) return value;
           if (Date.now() >= end) return null;
           await gmuSleep(step);
@@ -1114,6 +1121,8 @@
           gmStop("site_error", "Gmail's menu for message " + target.message.id + " did not offer " + (mode === "forward" ? "Forward" : "Reply") + ". Nothing was sent or saved.");
         }
         const compose = await gmuOpened(run, () => item.click());
+        // Gmail addresses a reply by itself, a moment after the box is there.
+        if (mode !== "forward") await gmuUntil(run, () => gmuRows(compose)[0].length, 3000);
         if (compose.answers !== target.message.sync_id) {
           await gmuDiscard(run, compose);
           gmStop("site_error", "The box Gmail opened does not answer message " + target.message.id + "; it was discarded. Nothing was sent or saved.");
@@ -1219,10 +1228,16 @@
       // Returns whether the box ends up with a Gmail signature.
       const gmuFill = async (run, compose, spec) => {
         await gmuUnfold(run, compose);
-        for (const kind of Object.keys(GMU_FIELDS)) if (spec[kind]) await gmuSetRecipients(run, compose, kind, spec[kind]);
-        // The rows as they now stand are the recipients of this message: Send is pressed only if they still stand so.
-        compose.rows = JSON.stringify(gmuRows(compose));
-        gmuCheck(run);
+        // Who this message is for: the lists the call gave, and for a row it left alone what Gmail had put there when
+        // the box opened. The rows must hold exactly that once they are set, and again when Send is pressed.
+        const expected = gmuRows(compose);
+        for (const [index, kind] of Object.keys(GMU_FIELDS).entries()) {
+          if (!spec[kind]) continue;
+          await gmuSetRecipients(run, compose, kind, spec[kind]);
+          expected[index] = spec[kind].map(address => address.toLowerCase());
+        }
+        compose.rows = JSON.stringify(expected);
+        if (JSON.stringify(gmuRows(compose)) !== compose.rows) gmStop("site_error", "A recipient row of Gmail's compose box changed while the others were being set.");
         const subject = compose.root.querySelector("input[name=\"subjectbox\"]");
         if (spec.subject !== null) {
           if (!subject) gmStop("site_error", "Gmail's compose box has no subject field in this tab; the site may have changed.");
@@ -1341,13 +1356,14 @@
         if (!saved) gmStop("outcome_unknown", "Gmail was asked to save draft " + compose.draft_id + ", but its servers did not show it with this content within the wait: it may still be saving, or hold only part of the change. Read it with get_draft before doing anything else with it.");
         return saved;
       };
-      // Presses Send once and waits until Gmail's servers show the message as sent. Gmail asks some questions (an empty
-      // message, an attachment the text mentions but that is missing) through window.confirm, which would hold the page
-      // until somebody answers; while the send is watched such a question is answered Cancel and reported, so a message
-      // is never sent on a question nobody saw. Never pressed twice. "Nothing was sent" is only said when this code
-      // itself answered Cancel, the box is still open and Gmail's servers still show a draft; in every other case
-      // without a confirmed result the outcome is unknown and the box is left as it is. draft is Gmail's record of an
-      // existing draft that is sent as it is.
+      // Presses Send once and waits until Gmail's servers show the message as sent. Gmail asks its questions about a
+      // send (a message with neither subject nor text, an attachment the text mentions but that is missing) through
+      // window.confirm, called from the press itself, which would hold the page until somebody answers; such a question
+      // is answered Cancel and reported, so a message is never sent on a question nobody saw. Never pressed twice.
+      // "Nothing was sent" is only said when the press itself asked and was answered Cancel, the box is still open and
+      // Gmail's servers still show a draft. Anything else that comes up afterwards (a dialog, a notice, a later
+      // question) is not known to belong to this send: without a confirmed result the outcome is then unknown, and the
+      // box and any dialog are left as they are. draft is Gmail's record of an existing draft that is sent as it is.
       const gmuSend = async (run, session, compose, draft) => {
         const state = gmuState(compose), rows = JSON.stringify([state.to, state.cc, state.bcc]);
         if (state.loose) gmStop("site_error", GMU_LOOSE);
@@ -1365,12 +1381,13 @@
         const record = async () => { try { return await gmuStored(session, compose); } catch { return null; } };
         const isSent = found => !!found && gmHas(found.message, "^f") && !gmIsDraft(found.message);
         const said = [], native = { confirm: window.confirm, alert: window.alert };
-        let declined = false;
-        window.confirm = message => { said.push(String(message)); declined = true; return false; };
+        let pressing = false, declined = false;
+        window.confirm = message => { said.push(String(message)); if (pressing) declined = true; return false; };
         window.alert = message => { said.push(String(message)); };
         let sent = null;
         try {
-          button.click();
+          pressing = true;
+          try { button.click(); } finally { pressing = false; }
           sent = await gmuUntil(run, async () => {
             const dialog = compose.id.isConnected ? gmuDialogText() : "";
             if (dialog) said.push(dialog);
@@ -1383,11 +1400,10 @@
           window.alert = native.alert;
         }
         if (sent && sent.said) {
-          if (gmuDialogText() && await gmuCancelDialogs(run)) declined = true;
           const found = await gmuUntil(run, record, 3000, 400);
           if (isSent(found)) return found;
-          if (declined && !gmuDialogText() && compose.id.isConnected && found && gmIsDraft(found.message) && !gmHas(found.message, "^f")) {
-            gmStop("site_error", "Gmail did not send the message. It asked: \"" + sent.said.slice(0, 300) + "\", which was answered Cancel; the message is still a draft. Nothing was sent.");
+          if (declined && said.length === 1 && compose.id.isConnected && found && gmIsDraft(found.message) && !gmHas(found.message, "^f")) {
+            gmStop("site_error", "Gmail did not send the message. When Send was pressed it asked: \"" + sent.said.slice(0, 300) + "\", which was answered Cancel; the message is still a draft. Nothing was sent.");
           }
           gmStop("outcome_unknown", "Send was pressed once and Gmail then said: \"" + sent.said.slice(0, 300) + "\". Its servers do not show the message as sent, but that it was not sent could not be established either. Do not send it again blindly: look at the tab, in Sent (search_threads with in:sent) and at the draft (get_draft " + compose.draft_id + ") first.");
         }
@@ -1479,7 +1495,7 @@
           }
           return value.map(word => word.trim());
         };
-        const out = {}, plan = { from: text("from"), to: text("to"), subject: text("subject"), attach: false, size: null, larger: true, checks: [], label: null, category: null };
+        const out = {}, plan = { from: text("from"), to: text("to"), subject: text("subject"), attach: false, size: null, larger: true, checks: [], label: null, category: null, category_label: null };
         for (const name of ["from", "to"]) if (/[<>]/.test(plan[name])) bad("criteria." + name + " must be a display name or an email address; the \"Name <address>\" form is not supported.");
         for (const name of ["from", "to", "subject"]) if (plan[name]) out[name] = plan[name];
         const query = text("query"), contain = words("contain_words"), exclude = words("does_not_contain_words");
@@ -1510,7 +1526,7 @@
         const add = ids("add_label_ids"), remove = ids("remove_label_ids");
         for (const id of add) {
           if (Object.hasOwn(GMU_FILTER_ADDS, id)) plan.checks.push(GMU_FILTER_ADDS[id]);
-          else if (Object.hasOwn(GMU_CATEGORY_NAMES, id)) { if (plan.category) bad("A filter can add at most one CATEGORY_ label; create separate filters for more."); plan.category = GMU_CATEGORY_NAMES[id]; plan.checks.push("Categorize as:"); }
+          else if (Object.hasOwn(GMU_CATEGORY_NAMES, id)) { if (plan.category) bad("A filter can add at most one CATEGORY_ label; create separate filters for more."); plan.category = GMU_CATEGORY_NAMES[id]; plan.category_label = gmLabelToInternal(id); plan.checks.push("Categorize as:"); }
           else if (/^Label_\d{1,25}$/.test(id)) { if (plan.label) bad("A filter can add at most one user label; create separate filters for more."); plan.label = gmLabelToInternal(id); plan.checks.push("Apply the label:"); }
           else bad("A Gmail filter cannot add " + JSON.stringify(id.slice(0, 80)) + ". add_label_ids takes STARRED, TRASH, IMPORTANT, one CATEGORY_ label and one user label id (Label_…) from list_labels; label names are not accepted.");
         }
@@ -1593,14 +1609,22 @@
           gmuReadyToPress(run, "No filter was created.");
           form.button.click();
           // The filter this call created, read from the mailbox's filter list: null when it is not there, undefined when
-          // the list could not be read. It is the one filter that was not there before and that stores what was asked
-          // for: the criteria fields, the size condition as Gmail words it, and the actions whose stored form is known
-          // (mark as read, star, the label, never important). A new filter that differs is somebody else's.
-          const sized = plan.size === null ? null : new RegExp("(?:^|\\s)" + (plan.larger ? "larger" : "smaller") + ":" + plan.size + "(?:\\s|$)");
+          // the list could not be read. It is the one filter that was not there before and that stores exactly what was
+          // asked for and nothing else: the criteria fields, the size condition ([bytes, 1 for smaller, 2 for the unit
+          // bytes], worded smaller:/larger: in the criteria text) or none, and each action in its own slot of the
+          // record: mark as read, star, the label, skip the Inbox, delete, 1 or 2 for always or never important, the
+          // category. How "never send to Spam" is stored was not observed (it is one of the two slots left), so a filter
+          // asked to do that only counts when one of them is set, and no filter counts that has one set unasked.
+          const empty = value => value === null || value === undefined || value === 0 || value === "";
           const mine = record => {
-            const c = Array.isArray(record[2]) ? record[2] : [];
-            return [plan.from, plan.to, plan.subject, plan.has, plan.hasnot].every((value, index) => (c[index] || "") === value) && (c[5] === 1) === plan.attach && (!sized || sized.test(String(record[1] || "")))
-              && (record[3] === 1) === plan.checks.includes("Mark as read") && (record[4] === 1) === plan.checks.includes("Star it") && (record[5] || null) === plan.label && (record[11] === 2) === plan.checks.includes("Never mark it as important");
+            const c = Array.isArray(record[2]) ? record[2] : [], stored = Array.isArray(c[8]) ? c[8] : [], asked = name => plan.checks.includes(name);
+            const size = plan.size === null ? empty(stored[0]) && (!/(?:^|\s)(?:smaller|larger):\d/.test(String(record[1] || "")) || /(?:smaller|larger):\d/.test(plan.has))
+              : stored[0] === plan.size && stored[2] === 2 && new RegExp("(?:^|\\s)" + (plan.larger ? "larger" : "smaller") + ":" + plan.size + "(?:\\s|$)").test(String(record[1] || ""));
+            return [plan.from, plan.to, plan.subject, plan.has, plan.hasnot].every((value, index) => (c[index] || "") === value) && (c[5] === 1) === plan.attach && size
+              && [[3, "Mark as read"], [4, "Star it"], [6, "Skip the Inbox (Archive it)"], [7, "Delete it"]].every(([slot, name]) => (asked(name) ? record[slot] === 1 : empty(record[slot])))
+              && (record[5] || null) === plan.label && (record[13] || null) === plan.category_label
+              && (asked("Always mark it as important") ? record[11] === 1 : asked("Never mark it as important") ? record[11] === 2 : empty(record[11]))
+              && (!empty(record[9]) || !empty(record[12])) === asked("Never send it to Spam") && [8, 10, 14, 15].every(slot => empty(record[slot]));
           };
           const listed = async () => {
             let now = null;
@@ -1611,13 +1635,13 @@
           let dialog = "";
           let created = await gmuUntil(run, async () => (dialog = gmuDialogText()) || await listed(), 20000, 600);
           if (dialog) {
-            // Gmail sometimes wants the user to pass a sign-in check before it changes filters. That is for a person: the
-            // question is answered Cancel, and the filter list then says whether anything was created after all.
-            const cancelled = await gmuCancelDialogs(run);
-            created = cancelled ? await listed() : undefined;
+            // Google sometimes wants the user to pass a sign-in check before a filter is changed: a dialog that belongs
+            // to this press and that only a person can pass. It is answered Cancel, and the filter list then says whether
+            // anything was created after all. Any other dialog is left alone, with the outcome unknown.
+            created = /verify it.s you/i.test(dialog) && await gmuCancelDialogs(run) ? await listed() : undefined;
             if (created === null) {
               gmuRestore(run);
-              gmStop(/verify it.s you/i.test(dialog) ? "not_authenticated" : "site_error", "Gmail did not create the filter. It said: \"" + dialog + "\", which was answered Cancel." + (/verify it.s you/i.test(dialog) ? " This is Google's own sign-in check before a filter change, which only a person can pass: ask the user to create or edit a filter by hand in this tab once, then call again." : "") + GMU_FILTER_UNTOUCHED);
+              gmStop("not_authenticated", "Gmail did not create the filter. It said: \"" + dialog + "\", which was answered Cancel. This is Google's own sign-in check before a filter change, which only a person can pass: ask the user to create or edit a filter by hand in this tab once, then call again." + GMU_FILTER_UNTOUCHED);
             }
           }
           if (!created) gmStop("outcome_unknown", "\"Create filter\" was pressed once, but the mailbox's filter list did not show the new filter within the wait" + (dialog ? " (Gmail said: \"" + dialog + "\")" : "") + ". Do not create it again blindly: check list_filters first.");

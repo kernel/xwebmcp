@@ -384,28 +384,34 @@ test("a question Gmail asks when Send is pressed is answered Cancel; nothing is 
   const asking = function (compose) { compose.sendClicks++; this.log.push("send:" + compose.id); if (this.window.confirm("It seems like you have forgotten to attach a file. Send anyway?")) this.deliver(compose); };
   let { box, gmail, call } = seeded();
   gmail.send = asking;
-  failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "see attached" }), "site_error", /did not send.*forgotten to attach a file.*answered Cancel; the message is still a draft\. Nothing was sent.*discarded/s);
+  failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "see attached" }), "site_error", /did not send.*When Send was pressed it asked.*forgotten to attach a file.*answered Cancel; the message is still a draft\. Nothing was sent.*discarded/s);
   assert.deepEqual([gmail.composes[0].sendClicks, sentBy(box, gmail).length, draftsOf(box).length, gmail.nativeConfirms], [1, 0, 0, []]);
   // The page's own confirm and alert are back in place afterwards.
   assert.equal(gmail.window.confirm("still Gmail's"), true);
   gmail.window.alert("still Gmail's");
   assert.deepEqual(gmail.nativeConfirms, ["still Gmail's", "still Gmail's"]);
-  // A question in a dialog of Gmail's own gets its Cancel button, never the button that would go ahead.
+  // Without that certainty the outcome is unknown and the box is left alone. A dialog that comes up after the press
+  // is not known to belong to this send: none of its buttons is pressed, whether it offers a Cancel ...
   ({ box, gmail, call } = seeded({ sendDialog: { text: "Some recipients are outside your organization. Send anyway?", buttons: ["Cancel", "Send anyway"] } }));
   storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Stored" });
-  failed("send_message", await call("send_message", { draft_id: "r7000000000000000001" }), "site_error", /outside your organization.*answered Cancel.*Nothing was sent/s);
-  assert.deepEqual([gmail.composes[0].sendClicks, gmail.log.filter(entry => entry.startsWith("dialog:")), sentBy(box, gmail).length, draftsOf(box).length], [1, ["dialog:Cancel"], 0, 1]);
-  // Without that certainty the outcome is unknown and the box is left alone: a dialog that offers no Cancel, ...
-  ({ box, gmail, call } = seeded({ sendDialog: { text: "Error: an address was not recognized.", buttons: ["OK"] } }));
-  let result = failed("reply", await call("reply", { message_id: hex("1002"), body: "Hello" }), "outcome_unknown", /Send was pressed once and Gmail then said: "Error: an address was not recognized\.OK".*could not be established.*Do not send it again blindly/s);
+  let result = failed("send_message", await call("send_message", { draft_id: "r7000000000000000001" }), "outcome_unknown", /Send was pressed once and Gmail then said: "Some recipients are outside your organization.*could not be established.*Do not send it again blindly/s);
   assert.doesNotMatch(result.error_message, /Nothing was sent|discarded/);
+  assert.deepEqual([gmail.composes[0].sendClicks, gmail.composes[0].closed, gmail.log.filter(entry => /^(dialog|discard|save-close)/.test(entry)), sentBy(box, gmail).length, draftsOf(box).length], [1, false, [], 0, 1]);
+  // ... or not, ...
+  ({ box, gmail, call } = seeded({ sendDialog: { text: "Error: an address was not recognized.", buttons: ["OK"] } }));
+  result = failed("reply", await call("reply", { message_id: hex("1002"), body: "Hello" }), "outcome_unknown", /Gmail then said: "Error: an address was not recognized\.OK"/);
   assert.deepEqual([gmail.composes[0].sendClicks, gmail.composes[0].closed, gmail.log.filter(entry => /^(dialog|discard)/.test(entry)), sentBy(box, gmail).length], [1, false, [], 0]);
+  // ... a question asked later than the press itself (answered Cancel all the same, but whose question was it?), ...
+  ({ box, gmail, call } = seeded());
+  gmail.send = function (compose) { compose.sendClicks++; this.later(300, () => { if (this.window.confirm("Leave this page?")) this.deliver(compose); }); };
+  result = failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }), "outcome_unknown", /Gmail then said: "Leave this page\?"/);
+  assert.deepEqual([gmail.composes[0].sendClicks, gmail.composes[0].closed, gmail.log.filter(entry => entry.startsWith("discard")), gmail.nativeConfirms], [1, false, [], []]);
   // ... a notice that asked nothing, ...
   ({ box, gmail, call } = seeded());
   gmail.send = function (compose) { compose.sendClicks++; this.window.alert("Your message is being checked."); };
   result = failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }), "outcome_unknown", /Gmail then said: "Your message is being checked\."/);
   assert.deepEqual([gmail.composes[0].closed, gmail.log.filter(entry => entry.startsWith("discard")), gmail.nativeConfirms], [false, [], []]);
-  // ... a question answered Cancel while Gmail's servers cannot be read, ...
+  // ... the press's own question answered Cancel while Gmail's servers cannot be read, ...
   ({ box, gmail, call } = seeded({ on: (event, compose) => { if (event === "send") gmail.knobs.hangsReads = true; } }));
   gmail.send = function (compose) { this.knobs.on("send", compose); asking.call(this, compose); };
   failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "see attached" }), "outcome_unknown", /forgotten to attach a file.*could not be established/s);
@@ -556,6 +562,13 @@ test("Send is pressed only while the recipient rows still hold what they held wh
     failed(name, await call(name, input), "site_error", /recipients in Gmail's compose box changed while the message was being prepared\. Nothing was sent.*discarded/s);
     assert.deepEqual([gmail.composes.at(-1).sendClicks, sentBy(box, gmail).length], [0, 0], name);
   }
+  // The same while the other rows are still being set: a row counts as what the call gave it, or as what Gmail
+  // had in it when the box opened, never as whatever it holds once all rows are done.
+  ({ box, gmail, call } = seeded({ on: (event, compose, kind) => { if (event === "recipients" && kind === "cc") compose.addChip("to", "intruder@example.com"); } }));
+  for (const [name, input] of [["send_message", { to: ["a@example.com"], cc: ["b@example.com"], subject: "Hello", body: "text" }], ["reply", { message_id: hex("1002"), cc: ["b@example.com"], body: "text" }], ["forward", { message_id: hex("1002"), cc: ["b@example.com"] }]]) {
+    failed(name, await call(name, input), "site_error", /recipient row of Gmail's compose box changed while the others were being set.*discarded/s);
+    assert.deepEqual([gmail.composes.at(-1).sendClicks, gmail.composes.at(-1).pasted, sentBy(box, gmail).length], [0, [], 0], name);
+  }
   // A draft is sent as Gmail's servers hold it: a window on it that shows other recipients (unsaved changes) is not sent from.
   ({ box, gmail, call } = seeded());
   const { stored, thread: home } = storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["kept@example.com"], subject: "Stored" });
@@ -581,6 +594,22 @@ test("a canceled call stops before sending, or reports an unknown outcome once S
     failed(name, await call(name, { ...input, attachments: [{ content: "QUJD" }] }, { signal: controller.signal }), "canceled", /canceled before.*discarded/s);
     assert.deepEqual([gmail.composes[0].sendClicks, gmail.composes[0].closed, gmail.log.at(-1), sentBy(box, gmail).length, draftsOf(box).length], [0, true, "discard:1", 0, 0], name);
   }
+  // Canceled while the message to answer is being looked up: the conversation is never opened, although the
+  // lookup itself came back.
+  for (const count of [1, 2, 3]) {
+    const during = new AbortController();
+    let requests = 0;
+    ({ box, gmail, call } = seeded({ on: event => { if (event === "request" && ++requests === count) during.abort(); } }));
+    failed("reply", await call("reply", { message_id: hex("1002"), body: "text" }, { signal: during.signal }), "canceled");
+    assert.deepEqual([requests >= count, gmail.composes.length, gmail.hashes, box.message(hex("1002")).message.labels.includes("^u")], [true, 0, [], true], "canceled at request " + count);
+  }
+  // A cancel also ends a wait for an answer that never comes, at once.
+  const waiting = new AbortController();
+  ({ box, gmail, call } = seeded({ hangsReads: true }));
+  gmail.later(2000, () => waiting.abort());
+  const before = gmail.clock.now;
+  failed("reply", await call("reply", { message_id: hex("1002"), body: "text" }, { signal: waiting.signal }), "canceled");
+  assert.ok(gmail.clock.now - before < 5000, "the call did not wait out its budget");
   // Canceled after Send was pressed: nothing is tidied away and the outcome is unknown.
   const controller = new AbortController();
   ({ box, gmail, call } = seeded({ sendDelay: 5000, on: event => { if (event === "send") controller.abort(); } }));
