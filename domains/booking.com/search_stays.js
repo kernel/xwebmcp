@@ -147,209 +147,926 @@
     },
     execute: async (input, context = {}) => {
       const ORIGIN = "https://www.booking.com";
-      const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
-      const allowed = ["destination", "check_in", "check_out", "adults", "children_ages", "currency", "sort", "star_ratings", "min_review_score", "free_cancellation_only", "breakfast_included", "limit"];
-      if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(k => !allowed.includes(k))) return fail("invalid_input", "Unknown or missing input; allowed fields are " + allowed.join(", ") + ".");
-
-      const destination = typeof input.destination === "string" ? input.destination.trim().replace(/\s+/g, " ") : "";
-      if (destination.length < 2 || destination.length > 100 || /[\u0000-\u001f\u007f]/.test(destination)) return fail("invalid_input", "destination must be 2 to 100 characters of text.");
-      const isDate = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v + "T00:00:00Z")) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
-      if (!isDate(input.check_in)) return fail("invalid_input", "check_in must be a real calendar date, YYYY-MM-DD.");
-      if (!isDate(input.check_out)) return fail("invalid_input", "check_out must be a real calendar date, YYYY-MM-DD.");
-      const dayMs = 86400000;
-      const nights = Math.round((Date.parse(input.check_out) - Date.parse(input.check_in)) / dayMs);
-      if (Date.parse(input.check_in) < Math.floor(Date.now() / dayMs) * dayMs - dayMs) return fail("invalid_input", "check_in " + input.check_in + " is in the past; today is " + new Date().toISOString().slice(0, 10) + " (UTC).");
-      if (nights < 1) return fail("invalid_input", "check_out must be after check_in.");
-      if (nights > 30) return fail("invalid_input", "The stay may be at most 30 nights.");
-      if (!Number.isInteger(input.adults) || input.adults < 1 || input.adults > 30) return fail("invalid_input", "adults must be an integer from 1 to 30.");
-      const ages = input.children_ages === undefined ? [] : input.children_ages;
-      if (!Array.isArray(ages) || ages.length > 10 || ages.some(a => !Number.isInteger(a) || a < 0 || a > 17)) return fail("invalid_input", "children_ages must be at most 10 integers from 0 to 17.");
-      if (typeof input.currency !== "string" || !/^[A-Z]{3}$/.test(input.currency)) return fail("invalid_input", "currency must be a three-letter uppercase ISO 4217 code such as USD.");
-      const sortModes = { recommended: null, price_low_to_high: "price", review_score: "review_score_and_price", star_rating: "class", distance_from_center: "distance_from_search" };
-      const sort = input.sort === undefined ? "recommended" : input.sort;
-      if (!Object.hasOwn(sortModes, sort)) return fail("invalid_input", "sort must be one of " + Object.keys(sortModes).join(", ") + ".");
-      const stars = input.star_ratings === undefined ? [] : input.star_ratings;
-      if (!Array.isArray(stars) || stars.length > 5 || new Set(stars).size !== stars.length || stars.some(s => !Number.isInteger(s) || s < 1 || s > 5)) return fail("invalid_input", "star_ratings must be unique integers from 1 to 5.");
-      if (input.min_review_score !== undefined && ![6, 7, 8, 9].includes(input.min_review_score)) return fail("invalid_input", "min_review_score must be 6, 7, 8 or 9.");
-      for (const flag of ["free_cancellation_only", "breakfast_included"]) if (input[flag] !== undefined && typeof input[flag] !== "boolean") return fail("invalid_input", flag + " must be a boolean.");
-      const limit = input.limit === undefined ? 10 : input.limit;
-      if (!Number.isInteger(limit) || limit < 1 || limit > 25) return fail("invalid_input", "limit must be an integer from 1 to 25.");
-
-      const query = {
-        destination, check_in: input.check_in, check_out: input.check_out, adults: input.adults, children_ages: ages, currency: input.currency, sort,
-        star_ratings: [...stars].sort(), min_review_score: input.min_review_score ?? null, free_cancellation_only: input.free_cancellation_only === true, breakfast_included: input.breakfast_included === true, limit
-      };
-      const params = new URLSearchParams({ ss: destination, checkin: query.check_in, checkout: query.check_out, group_adults: String(query.adults), no_rooms: "1", group_children: String(ages.length) });
-      for (const age of ages) params.append("age", String(age));
-      if (sortModes[sort]) params.set("order", sortModes[sort]);
-      const filters = [...query.star_ratings.map(s => "class=" + s)];
-      if (query.min_review_score) filters.push("review_score=" + query.min_review_score * 10);
-      if (query.free_cancellation_only) filters.push("fc=2");
-      if (query.breakfast_included) filters.push("mealplan=1");
-      if (filters.length) params.set("nflt", filters.join(";"));
-
-      if (context.signal?.aborted) return fail("canceled", "The search was canceled before any request.");
-      if (window.location.origin !== ORIGIN) return fail("wrong_page", "Open any https://www.booking.com page first; this tool runs the site's search from that page.");
-      if (!/^en(-|$)/i.test(document.documentElement.getAttribute("lang") || "")) return fail("unsupported_language", "This tool reads English labels; switch the Booking.com page language to English first.");
-
-      const rawText = el => el ? (el.textContent || "").replace(/\s+/g, " ").trim() : "";
-      const text = el => rawText(el).slice(0, 600);
-      const pickTid = (root, id) => root.querySelector("[data-testid=\"" + id + "\"]");
-      const amount = s => {
-        const token = /[\d][\d,.']*/.exec(s || "");
-        if (!token) return null;
-        const value = /^(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(token[0]) ? Number(token[0].replace(/,/g, "")) : NaN;
-        return Number.isFinite(value) ? value : null;
+      const DAY_MS = 86400000;
+      const allowedFields = [
+        "destination",
+        "check_in",
+        "check_out",
+        "adults",
+        "children_ages",
+        "currency",
+        "sort",
+        "star_ratings",
+        "min_review_score",
+        "free_cancellation_only",
+        "breakfast_included",
+        "limit"
+      ];
+      const sortModes = {
+        recommended: null,
+        price_low_to_high: "price",
+        review_score: "review_score_and_price",
+        star_rating: "class",
+        distance_from_center: "distance_from_search"
       };
       const currencyCodes = new Set(Intl.supportedValuesOf("currency"));
-      const currencyMarkers = [[/\bUS\$/, ["USD"]], [/\b(?:CA\$|C\$)/, ["CAD"]], [/\b(?:AU\$|A\$)/, ["AUD"]], [/\bNZ\$/, ["NZD"]], [/\bHK\$/, ["HKD"]], [/\b(?:SG\$|S\$)/, ["SGD"]], [/\bNT\$/, ["TWD"]], [/€/, ["EUR"]], [/£/, ["GBP"]], [/¥/, ["JPY", "CNY"]], [/₹/, ["INR"]]];
-      const differentCurrency = s => (s.match(/(?<![A-Z])[A-Z]{3}(?![A-Z])/g) || []).some(c => currencyCodes.has(c) && c !== query.currency) || currencyMarkers.some(([pattern, currencies]) => pattern.test(s) && !currencies.includes(query.currency));
-      const cfg = (html, re) => (re.exec(html) || [])[1] ?? null;
-      const observedAt = new Date().toISOString();
-
-      try {
-        const res = await fetch(ORIGIN + "/searchresults.html?" + params.toString(), { credentials: "include", headers: { accept: "text/html" }, signal: context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000) });
-        const html = await res.text();
-        if (context.signal?.aborted) return fail("canceled", "The search was canceled.");
-        const botPage = /awswaf|AwsWafIntegration/i.test(html.slice(0, 20000));
-        if (res.status === 429) return fail("rate_limited", "Booking.com returned HTTP 429; wait a few minutes before searching again.");
-        if (res.status !== 200) {
-          if ([202, 403, 405].includes(res.status) || botPage) return fail("challenge", "Booking.com's bot protection answered with HTTP " + res.status + " instead of results; complete the check in the browser or wait before retrying.");
-          return fail("site_error", "Booking.com returned HTTP " + res.status + ".");
+      const currencyMarkers = [
+        [/\bUS\$/, ["USD"]],
+        [/\b(?:CA\$|C\$)/, ["CAD"]],
+        [/\b(?:AU\$|A\$)/, ["AUD"]],
+        [/\bNZ\$/, ["NZD"]],
+        [/\bHK\$/, ["HKD"]],
+        [/\b(?:SG\$|S\$)/, ["SGD"]],
+        [/\bNT\$/, ["TWD"]],
+        [/€/, ["EUR"]],
+        [/£/, ["GBP"]],
+        [/¥/, ["JPY", "CNY"]],
+        [/₹/, ["INR"]]
+      ];
+      const fail = (kind, message) => ({
+        status: "error",
+        error_kind: kind,
+        error_message: message
+      });
+      const isPlainObject = value => value && typeof value === "object" && !Array.isArray(value);
+      const isRealDate = value => {
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const isoDate = value + "T00:00:00Z";
+        return Number.isFinite(Date.parse(isoDate))
+          && new Date(isoDate).toISOString().slice(0, 10) === value;
+      };
+      const normalizeText = value => (value || "").replace(/\s+/g, " ").trim();
+      const rawText = element => element ? normalizeText(element.textContent) : "";
+      const text = element => rawText(element).slice(0, 600);
+      const getByTestId = (root, testId) => {
+        return root.querySelector('[data-testid="' + testId + '"]');
+      };
+      const parseAmount = value => {
+        const token = /[\d][\d,.']*/.exec(value || "");
+        if (!token) return null;
+        const normalizedToken = token[0];
+        const isSimpleNumber = /^(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(normalizedToken);
+        const amount = isSimpleNumber ? Number(normalizedToken.replace(/,/g, "")) : NaN;
+        return Number.isFinite(amount) ? amount : null;
+      };
+      const readConfigValue = (html, pattern) => (pattern.exec(html) || [])[1] ?? null;
+      const parseIsoDate = value => {
+        return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+      };
+      const parseOccupancy = occupancyText => ({
+        adults: Number((/(\d+)\s+adults?/i.exec(occupancyText) || [])[1]),
+        children: Number((/(\d+)\s+child(?:ren)?/i.exec(occupancyText) || [])[1] || 0),
+        rooms: Number((/(\d+)\s+rooms?/i.exec(occupancyText) || [])[1])
+      });
+      const hasDifferentCurrency = (value, expectedCurrency) => {
+        const namedCurrencies = (value.match(/(?<![A-Z])[A-Z]{3}(?![A-Z])/g) || [])
+          .some(code => currencyCodes.has(code) && code !== expectedCurrency);
+        const symbolCurrency = currencyMarkers.some(([pattern, currencies]) => {
+          return pattern.test(value) && !currencies.includes(expectedCurrency);
+        });
+        return namedCurrencies || symbolCurrency;
+      };
+      const parseJsonScript = (doc, selector) => {
+        try {
+          const script = doc.querySelector(selector);
+          return script ? JSON.parse(script.textContent) : null;
+        } catch {
+          return null;
         }
-        const final = new URL(res.url);
-        if (/\/(sign-?in|login|consent)\b/i.test(final.pathname)) return fail("gated", "Booking.com asked for sign-in or consent instead of showing results.");
-        if (res.redirected && !final.pathname.includes("searchresults")) return fail("search_not_accepted", "Booking.com redirected away from the results page. It does that for a destination it cannot resolve and for dates in the past or beyond its bookable window (observed to end about 16 months ahead), and it may also do it when it treats the request as automated; the tool cannot tell which applied.");
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        // Some sessions get a results page without the b_* page variables; it carries the same facts in its
-        // application context and its Apollo store's searchMeta.
-        const json = selector => { try { return JSON.parse(doc.querySelector(selector).textContent); } catch (e) { return null; } };
-        const appContext = json("script[data-capla-application-context]");
-        const apollo = json("script[data-capla-store-data=\"apollo\"]");
-        const searches = apollo && apollo.ROOT_QUERY && apollo.ROOT_QUERY.searchQueries || {};
-        const search = Object.entries(searches).find(([key]) => key.startsWith("search("));
-        const result = search && search[1] || {};
+      };
+      const readCanonicalPropertyUrl = linkElement => {
+        try {
+          const parsed = new URL(linkElement && linkElement.getAttribute("href"), ORIGIN);
+          const isCanonicalPath = /^\/hotel\/[a-z]{2}\/[A-Za-z0-9._-]+\.html$/.test(
+            parsed.pathname
+          );
+          if (parsed.origin !== ORIGIN || !isCanonicalPath) return null;
+          const canonicalUrl = ORIGIN + parsed.pathname;
+          return canonicalUrl.length <= 300 ? canonicalUrl : null;
+        } catch {
+          return null;
+        }
+      };
+      const readReview = card => {
+        const reviewLink = getByTestId(card, "review-score-link");
+        const ariaLabel = reviewLink ? reviewLink.getAttribute("aria-label") || "" : "";
+        const reviewText = text(getByTestId(card, "review-score"));
+        const scoreMatch =
+          /Scored\s+([\d.]+),\s*([^,]+),\s*([\d,]+)\s+reviews?/i.exec(ariaLabel)
+          || /Scored\s+([\d.]+)\s+[\d.]+\s+(.+?)\s+([\d,]+)\s+reviews?/i.exec(reviewText);
+        return scoreMatch
+          ? {
+              score: Number(scoreMatch[1]),
+              label: scoreMatch[2].trim().slice(0, 600) || null,
+              count: Number(scoreMatch[3].replace(/,/g, ""))
+            }
+          : null;
+      };
+      const readUnit = card => {
+        const units = getByTestId(card, "recommended-units");
+        const unitHeading = units?.querySelector("h4");
+        const unitName = text(unitHeading);
+        if (!unitName) return null;
+
+        const configuration = getByTestId(units, "property-card-unit-configuration");
+        let beds = null;
+        let unitsLeft = null;
+
+        for (const listItem of units.querySelectorAll("li")) {
+          const listLines = [...listItem.querySelectorAll("div")]
+            .filter(div => !div.children.length && !(configuration && configuration.contains(div)))
+            .map(text)
+            .filter(Boolean);
+          const leftMatch = /We have (\d+) left/i.exec(listLines.join(" "));
+          if (leftMatch) {
+            unitsLeft = Number(leftMatch[1]);
+          } else if (configuration && listItem.contains(configuration) && listLines.length) {
+            beds = listLines[0];
+          }
+        }
+
+        const unitText = rawText(units);
+        return {
+          name: unitName,
+          details: configuration ? text(configuration) : null,
+          beds,
+          free_cancellation: /free cancellation/i.test(unitText),
+          breakfast_included: /breakfast included/i.test(unitText),
+          units_left: unitsLeft
+        };
+      };
+      const readPrice = (card, expectedCurrency) => {
+        const rateInfo = getByTestId(card, "availability-rate-information");
+        if (!rateInfo) return { error: null, price: null };
+
+        const priceTexts = [...rateInfo.querySelectorAll('[data-testid="price-and-discounted-price"]')]
+          .map(text);
+        const rateText = rawText(rateInfo);
+        const originalPriceMatch = /Original price\s+(.+?)\.?\s+Current price/i.exec(rateText);
+        const totalText = priceTexts.length ? priceTexts[priceTexts.length - 1] : "";
+        const currencyTexts = [...priceTexts, originalPriceMatch ? originalPriceMatch[1] : ""];
+
+        if (currencyTexts.some(value => hasDifferentCurrency(value, expectedCurrency))) {
+          return {
+            error: fail(
+              "currency_mismatch",
+              "A result price explicitly names a different currency; no price was converted or setting changed."
+            )
+          };
+        }
+        if (!totalText) return { error: null, price: null };
+
+        return {
+          error: null,
+          price: {
+            total: parseAmount(totalText),
+            original_total: originalPriceMatch ? parseAmount(originalPriceMatch[1]) : null,
+            per_night_average: priceTexts.length > 1 ? parseAmount(priceTexts[0]) : null,
+            total_text: totalText,
+            additional_charges_may_apply: /additional charges may apply/i.test(rateText),
+            members_only: !!getByTestId(rateInfo, "genius-rate-sharing-sign-in-prompt")
+              || /members-only price/i.test(rateText)
+          }
+        };
+      };
+      const readPropertyCard = (card, rank, seenUrls, expectedCurrency) => {
+        const propertyUrl = readCanonicalPropertyUrl(getByTestId(card, "title-link"));
+        const propertyName = text(getByTestId(card, "title"));
+        if (!propertyUrl || !propertyName || seenUrls.has(propertyUrl)) {
+          return { skipped: true };
+        }
+
+        seenUrls.add(propertyUrl);
+        const review = readReview(card);
+        const ratingElement = getByTestId(card, "rating-stars")
+          || getByTestId(card, "rating-squares");
+        const starLabel = ratingElement
+          ? (ratingElement.closest("[aria-label]") || ratingElement).getAttribute("aria-label") || ""
+          : "";
+        const starMatch = /(\d(?:\.\d)?)\s+out of 5/i.exec(starLabel);
+        const priceResult = readPrice(card, expectedCurrency);
+        if (priceResult.error) return { error: priceResult.error };
+
+        return {
+          skipped: false,
+          property: {
+            rank,
+            name: propertyName,
+            property_url: propertyUrl,
+            area: text(getByTestId(card, "address-link")) || null,
+            distance_from_center: text(getByTestId(card, "distance")) || null,
+            star_rating: starMatch ? Number(starMatch[1]) : null,
+            review,
+            unit: readUnit(card),
+            price: priceResult.price,
+            deal_labels: [...card.querySelectorAll('[data-testid="property-card-deal"]')]
+              .map(text)
+              .filter(Boolean)
+              .slice(0, 20),
+            preferred_plus: !!getByTestId(card, "preferred-badge")
+          }
+        };
+      };
+      const validateInput = rawInput => {
+        const hasValidShape = isPlainObject(rawInput)
+          && !Object.keys(rawInput).some(key => !allowedFields.includes(key));
+        if (!hasValidShape) {
+          return fail(
+            "invalid_input",
+            "Unknown or missing input; allowed fields are " + allowedFields.join(", ") + "."
+          );
+        }
+
+        const destination = typeof rawInput.destination === "string"
+          ? rawInput.destination.trim().replace(/\s+/g, " ")
+          : "";
+        if (destination.length < 2 || destination.length > 100 || /[\u0000-\u001f\u007f]/.test(destination)) {
+          return fail("invalid_input", "destination must be 2 to 100 characters of text.");
+        }
+        if (!isRealDate(rawInput.check_in)) {
+          return fail("invalid_input", "check_in must be a real calendar date, YYYY-MM-DD.");
+        }
+        if (!isRealDate(rawInput.check_out)) {
+          return fail("invalid_input", "check_out must be a real calendar date, YYYY-MM-DD.");
+        }
+
+        const checkInMs = Date.parse(rawInput.check_in);
+        const checkOutMs = Date.parse(rawInput.check_out);
+        const nights = Math.round((checkOutMs - checkInMs) / DAY_MS);
+        const todayUtcStart = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+        if (checkInMs < todayUtcStart - DAY_MS) {
+          return fail(
+            "invalid_input",
+            "check_in "
+              + rawInput.check_in
+              + " is in the past; today is "
+              + new Date().toISOString().slice(0, 10)
+              + " (UTC)."
+          );
+        }
+        if (nights < 1) return fail("invalid_input", "check_out must be after check_in.");
+        if (nights > 30) return fail("invalid_input", "The stay may be at most 30 nights.");
+        if (!Number.isInteger(rawInput.adults) || rawInput.adults < 1 || rawInput.adults > 30) {
+          return fail("invalid_input", "adults must be an integer from 1 to 30.");
+        }
+
+        const childrenAges = rawInput.children_ages === undefined ? [] : rawInput.children_ages;
+        const invalidChildrenAges = !Array.isArray(childrenAges)
+          || childrenAges.length > 10
+          || childrenAges.some(age => !Number.isInteger(age) || age < 0 || age > 17);
+        if (invalidChildrenAges) {
+          return fail(
+            "invalid_input",
+            "children_ages must be at most 10 integers from 0 to 17."
+          );
+        }
+        if (typeof rawInput.currency !== "string" || !/^[A-Z]{3}$/.test(rawInput.currency)) {
+          return fail(
+            "invalid_input",
+            "currency must be a three-letter uppercase ISO 4217 code such as USD."
+          );
+        }
+
+        const sort = rawInput.sort === undefined ? "recommended" : rawInput.sort;
+        if (!Object.hasOwn(sortModes, sort)) {
+          return fail(
+            "invalid_input",
+            "sort must be one of " + Object.keys(sortModes).join(", ") + "."
+          );
+        }
+
+        const starRatings = rawInput.star_ratings === undefined ? [] : rawInput.star_ratings;
+        const invalidStarRatings = !Array.isArray(starRatings)
+          || starRatings.length > 5
+          || new Set(starRatings).size !== starRatings.length
+          || starRatings.some(star => !Number.isInteger(star) || star < 1 || star > 5);
+        if (invalidStarRatings) {
+          return fail("invalid_input", "star_ratings must be unique integers from 1 to 5.");
+        }
+        if (
+          rawInput.min_review_score !== undefined
+          && ![6, 7, 8, 9].includes(rawInput.min_review_score)
+        ) {
+          return fail("invalid_input", "min_review_score must be 6, 7, 8 or 9.");
+        }
+
+        for (const flag of ["free_cancellation_only", "breakfast_included"]) {
+          if (rawInput[flag] !== undefined && typeof rawInput[flag] !== "boolean") {
+            return fail("invalid_input", flag + " must be a boolean.");
+          }
+        }
+
+        const limit = rawInput.limit === undefined ? 10 : rawInput.limit;
+        if (!Number.isInteger(limit) || limit < 1 || limit > 25) {
+          return fail("invalid_input", "limit must be an integer from 1 to 25.");
+        }
+
+        return {
+          query: {
+            destination,
+            check_in: rawInput.check_in,
+            check_out: rawInput.check_out,
+            adults: rawInput.adults,
+            children_ages: childrenAges,
+            currency: rawInput.currency,
+            sort,
+            star_ratings: [...starRatings].sort(),
+            min_review_score: rawInput.min_review_score ?? null,
+            free_cancellation_only: rawInput.free_cancellation_only === true,
+            breakfast_included: rawInput.breakfast_included === true,
+            limit
+          },
+          nights
+        };
+      };
+      const validateCurrentPage = () => {
+        if (window.location.origin !== ORIGIN) {
+          return fail(
+            "wrong_page",
+            "Open any https://www.booking.com page first; this tool runs the site's search from that page."
+          );
+        }
+        if (!/^en(-|$)/i.test(document.documentElement.getAttribute("lang") || "")) {
+          return fail(
+            "unsupported_language",
+            "This tool reads English labels; switch the Booking.com page language to English first."
+          );
+        }
+        return null;
+      };
+      const buildSearchParams = currentQuery => {
+        const params = new URLSearchParams({
+          ss: currentQuery.destination,
+          checkin: currentQuery.check_in,
+          checkout: currentQuery.check_out,
+          group_adults: String(currentQuery.adults),
+          no_rooms: "1",
+          group_children: String(currentQuery.children_ages.length)
+        });
+
+        for (const age of currentQuery.children_ages) {
+          params.append("age", String(age));
+        }
+        if (sortModes[currentQuery.sort]) {
+          params.set("order", sortModes[currentQuery.sort]);
+        }
+
+        const filters = [...currentQuery.star_ratings.map(star => "class=" + star)];
+        if (currentQuery.min_review_score) {
+          filters.push("review_score=" + currentQuery.min_review_score * 10);
+        }
+        if (currentQuery.free_cancellation_only) filters.push("fc=2");
+        if (currentQuery.breakfast_included) filters.push("mealplan=1");
+        if (filters.length) params.set("nflt", filters.join(";"));
+        return params;
+      };
+      const fetchResultsPage = async params => {
+        try {
+          const fetchSignal = context.signal
+            ? AbortSignal.any([context.signal, AbortSignal.timeout(25000)])
+            : AbortSignal.timeout(25000);
+          const response = await fetch(ORIGIN + "/searchresults.html?" + params.toString(), {
+            credentials: "include",
+            headers: { accept: "text/html" },
+            signal: fetchSignal
+          });
+          const html = await response.text();
+          return { response, html };
+        } catch {
+          return context.signal?.aborted
+            ? fail("canceled", "The search was canceled.")
+            : fail(
+                "site_error",
+                "The search request failed or timed out; no booking or setting was changed."
+              );
+        }
+      };
+      const readHeadingMatch = doc => {
+        const headingText = text(doc.querySelector("h1"));
+        return /^(.*?):\s*([\d,]+)\s+propert(?:y|ies)\s+found/i.exec(headingText);
+      };
+      const readCurrencyState = (doc, html, appContext) => {
+        const shownCurrency = text(getByTestId(doc, "header-currency-picker-trigger"));
+        const configCurrency = readConfigValue(
+          html,
+          /\bb_selected_currency\s*:\s*'([A-Za-z_]+)'/
+        ) ?? (
+          appContext && /^[A-Z]{3}$/.test(appContext.currency) ? appContext.currency : null
+        );
+        return { shownCurrency, configCurrency };
+      };
+      const readDatesState = (html, metaDates) => {
+        const checkIn = readConfigValue(
+          html,
+          /"b_checkin_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/
+        ) ?? parseIsoDate(metaDates.checkin);
+        const checkOut = readConfigValue(
+          html,
+          /"b_checkout_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/
+        ) ?? parseIsoDate(metaDates.checkout);
+        const interval = Number(
+          readConfigValue(html, /"b_checkin_checkout_interval"\s*:\s*(\d+)\s*,/)
+            ?? metaDates.lengthOfStayInDays
+        );
+        return { checkIn, checkOut, interval };
+      };
+      const buildDestinationResult = (doc, html, meta, destinationLocation, headingMatch) => {
+        const breadcrumb = [...doc.querySelectorAll('[data-testid="breadcrumbs"] li')]
+          .map(text)
+          .filter(label => label && label !== "Home" && label !== "Search results")
+          .slice(0, 20);
+        const configDestId = readConfigValue(html, /\bb_dest_id\s*:\s*'(-?\d{1,20})'/);
+        const metaDestId = Number.isInteger(meta.destId) && meta.destId !== 0
+          ? String(meta.destId)
+          : null;
+        const configDestType = readConfigValue(html, /\bb_dest_type\s*:\s*'([a-z_]{1,30})'/);
+        const metaDestType = typeof meta.destType === "string"
+          && /^[A-Z_]{1,30}$/.test(meta.destType)
+          && meta.destType !== "NO_DEST_TYPE"
+            ? meta.destType.toLowerCase()
+            : null;
+        const configCountryCode = readConfigValue(html, /"b_countrycode"\s*:\s*'([a-z]{2})'/);
+        const locationCountryCode = typeof destinationLocation.countryCode === "string"
+          && /^[a-z]{2}$/.test(destinationLocation.countryCode)
+            ? destinationLocation.countryCode
+            : null;
+        return {
+          name: headingMatch[1].trim(),
+          dest_id: configDestId ?? metaDestId,
+          dest_type: configDestType ?? metaDestType,
+          country_code: configCountryCode ?? locationCountryCode,
+          breadcrumb
+        };
+      };
+      const buildEffectiveState = (datesState, occupancyCounts, shownCurrency, signedIn) => ({
+        check_in: datesState.checkIn,
+        check_out: datesState.checkOut,
+        nights: datesState.interval,
+        adults: occupancyCounts.adults,
+        children: occupancyCounts.children,
+        rooms: occupancyCounts.rooms,
+        currency: shownCurrency,
+        signed_in: signedIn
+      });
+      const collectProperties = (cards, limit, expectedCurrency) => {
+        const properties = [];
+        const seenUrls = new Set();
+        let unpriced = 0;
+        let unscored = 0;
+        let skipped = 0;
+
+        for (const card of cards) {
+          if (properties.length >= limit) break;
+          const propertyResult = readPropertyCard(
+            card,
+            properties.length + 1,
+            seenUrls,
+            expectedCurrency
+          );
+          if (propertyResult.error) return propertyResult;
+          if (propertyResult.skipped) {
+            skipped++;
+            continue;
+          }
+
+          if (!propertyResult.property.price || propertyResult.property.price.total === null) {
+            unpriced++;
+          }
+          if (!propertyResult.property.review) unscored++;
+          properties.push(propertyResult.property);
+        }
+
+        return {
+          properties,
+          unpriced,
+          unscored,
+          skipped
+        };
+      };
+      const collectWarnings = details => {
+        const warnings = [];
+        if (details.signedIn) {
+          warnings.push(
+            "The browser is signed in to Booking.com, so prices may include member (Genius) discounts."
+          );
+        }
+        if (details.childrenCount) {
+          warnings.push(
+            "The results page echoes only the number of children, so the ages sent could not be confirmed."
+          );
+        }
+        if (details.membersOnly) {
+          warnings.push(
+            details.membersOnly
+              + " returned properties show a members-only price that needs signing in; for those, price.total includes a member discount a signed-out visitor is not given, by an amount the card does not show (see get_property)."
+          );
+        }
+        if (details.properties.length > details.totalFound) {
+          const extraProperties = details.properties.length - details.totalFound;
+          const matchedLabel = details.totalFound === 1 ? "property" : "properties";
+          const nearbyLabel = extraProperties === 1
+            ? "is a nearby property"
+            : "are nearby properties";
+          warnings.push(
+            "Booking.com counted "
+              + details.totalFound
+              + " matching "
+              + matchedLabel
+              + "; the remaining "
+              + extraProperties
+              + " returned "
+              + nearbyLabel
+              + " it added to the results."
+          );
+        }
+        if (details.unscored) {
+          warnings.push(
+            details.unscored
+              + " returned properties showed no review score on the results card; Booking.com sometimes serves cards without it, so this does not prove the property has no reviews (get_property reads its page)."
+          );
+        }
+        if (details.unpriced) {
+          warnings.push(
+            details.unpriced + " returned properties showed no readable price on the results card."
+          );
+        }
+        if (details.skipped) {
+          warnings.push(
+            details.skipped
+              + " result cards were skipped because they had no name or a non-property URL, or repeated a property."
+          );
+        }
+        return warnings;
+      };
+      const validateResultsResponse = (response, html) => {
+        const botPage = /awswaf|AwsWafIntegration/i.test(html.slice(0, 20000));
+        if (response.status === 429) {
+          return {
+            error: fail(
+              "rate_limited",
+              "Booking.com returned HTTP 429; wait a few minutes before searching again."
+            )
+          };
+        }
+        if (response.status !== 200) {
+          if ([202, 403, 405].includes(response.status) || botPage) {
+            return {
+              error: fail(
+                "challenge",
+                "Booking.com's bot protection answered with HTTP "
+                  + response.status
+                  + " instead of results; complete the check in the browser or wait before retrying."
+              )
+            };
+          }
+          return {
+            error: fail("site_error", "Booking.com returned HTTP " + response.status + ".")
+          };
+        }
+
+        const finalUrl = new URL(response.url);
+        if (/\/(sign-?in|login|consent)\b/i.test(finalUrl.pathname)) {
+          return {
+            error: fail(
+              "gated",
+              "Booking.com asked for sign-in or consent instead of showing results."
+            )
+          };
+        }
+        if (response.redirected && !finalUrl.pathname.includes("searchresults")) {
+          return {
+            error: fail(
+              "search_not_accepted",
+              "Booking.com redirected away from the results page. It does that for a destination it cannot resolve and for dates in the past or beyond its bookable window (observed to end about 16 months ahead), and it may also do it when it treats the request as automated; the tool cannot tell which applied."
+            )
+          };
+        }
+        return { error: null, botPage };
+      };
+      const parseSearchState = ({ doc, html, currentQuery, nights, botPage }) => {
+        const appContext = parseJsonScript(doc, "script[data-capla-application-context]");
+        const apollo = parseJsonScript(doc, 'script[data-capla-store-data="apollo"]');
+        const searches = apollo?.ROOT_QUERY?.searchQueries || {};
+        const searchEntry = Object.entries(searches).find(([key]) => key.startsWith("search("));
+        const result = searchEntry ? searchEntry[1] || {} : {};
         const meta = result.searchMeta || {};
         const metaDates = meta.dates || {};
-        const isoDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
-        const destLocation = result.destinationLocation || {};
+        const destinationLocation = result.destinationLocation || {};
 
-        const heading = /^(.*?):\s*([\d,]+)\s+propert(?:y|ies)\s+found/i.exec(text(doc.querySelector("h1")));
-        if (!heading && botPage) return fail("challenge", "Booking.com served a bot-protection page instead of results; complete the check in the browser or wait before retrying.");
-        // That page answers an unresolvable destination with a Redirect search result, and dates outside the
-        // bookable window with an undated search, where the other page redirects to the home page.
-        if (!heading && (result.__typename === "Redirect" || (result.searchMeta && !result.searchMeta.dates))) return fail("search_not_accepted", "Booking.com did not run the search. It does that for a destination it cannot resolve and for dates in the past or beyond its bookable window (observed to end about 16 months ahead); the tool cannot tell which applied.");
-        if (!heading) return fail("site_changed", "The results page has no 'N properties found' heading; Booking.com's markup may have changed.");
-        const totalFound = Number(heading[2].replace(/,/g, ""));
-        const cardEls = [...doc.querySelectorAll("[data-testid=\"property-card\"]")];
-
-        const shownCurrency = text(pickTid(doc, "header-currency-picker-trigger"));
-        const configCurrency = cfg(html, /\bb_selected_currency\s*:\s*'([A-Za-z_]+)'/) ?? (appContext && /^[A-Z]{3}$/.test(appContext.currency) ? appContext.currency : null);
-        const checkIn = cfg(html, /"b_checkin_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/) ?? isoDate(metaDates.checkin);
-        const checkOut = cfg(html, /"b_checkout_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/) ?? isoDate(metaDates.checkout);
-        const interval = Number(cfg(html, /"b_checkin_checkout_interval"\s*:\s*(\d+)\s*,/) ?? metaDates.lengthOfStayInDays);
-        const occupancy = text(pickTid(doc, "occupancy-config"));
-        const occ = { adults: Number((/(\d+)\s+adults?/i.exec(occupancy) || [])[1]), children: Number((/(\d+)\s+child(?:ren)?/i.exec(occupancy) || [])[1] || 0), rooms: Number((/(\d+)\s+rooms?/i.exec(occupancy) || [])[1]) };
-        if (!configCurrency || !occ.adults || !occ.rooms) return fail("site_changed", "The results page does not expose the currency and guests it searched; Booking.com's markup may have changed.");
-        if (shownCurrency !== query.currency || configCurrency !== query.currency) return fail("currency_mismatch", "Booking.com is showing " + (/^[A-Z]{3}$/.test(shownCurrency) && shownCurrency === configCurrency ? shownCurrency : "prices in a mix of currencies or one it does not label with a code") + ", not " + query.currency + ". This tool never changes the site's currency: pass the currency the site shows, or change it in the site's currency picker first.");
-        if (!/\bb_selected_currency\s*:/.test(html) && !result.searchMeta) return fail("site_changed", "The results page does not expose the dates it searched; Booking.com's markup may have changed.");
-        if (result.searchMeta && meta.dates && (!checkIn || !checkOut || !interval)) return fail("site_changed", "The results page's search data has dates in an unexpected form; Booking.com's markup may have changed.");
-        if (!checkIn || !checkOut || !interval) return fail("search_not_applied", "Booking.com did not apply the dates " + query.check_in + " to " + query.check_out + " (it ignores dates it cannot book, such as dates in the past) and returned an undated search.");
-        if (checkIn !== query.check_in || checkOut !== query.check_out || interval !== nights || occ.adults !== query.adults || occ.children !== ages.length || occ.rooms !== 1) {
-          return fail("search_not_applied", "Booking.com searched " + checkIn + " to " + checkOut + " for " + occupancy + ", not the " + query.check_in + " to " + query.check_out + ", " + query.adults + " adults, " + ages.length + " children, 1 room requested.");
+        const headingMatch = readHeadingMatch(doc);
+        if (!headingMatch && botPage) {
+          return {
+            error: fail(
+              "challenge",
+              "Booking.com served a bot-protection page instead of results; complete the check in the browser or wait before retrying."
+            )
+          };
         }
-        const profile = !!pickTid(doc, "header-profile"), signIn = !!pickTid(doc, "header-sign-in-button");
-        const signedIn = profile === signIn ? null : profile;
-        const crumbs = [...doc.querySelectorAll("[data-testid=\"breadcrumbs\"] li")].map(text).filter(t => t && t !== "Home" && t !== "Search results").slice(0, 20);
-        const dest = {
-          name: heading[1].trim(),
-          dest_id: cfg(html, /\bb_dest_id\s*:\s*'(-?\d{1,20})'/) ?? (Number.isInteger(meta.destId) && meta.destId !== 0 ? String(meta.destId) : null),
-          dest_type: cfg(html, /\bb_dest_type\s*:\s*'([a-z_]{1,30})'/) ?? (typeof meta.destType === "string" && /^[A-Z_]{1,30}$/.test(meta.destType) && meta.destType !== "NO_DEST_TYPE" ? meta.destType.toLowerCase() : null),
-          country_code: cfg(html, /"b_countrycode"\s*:\s*'([a-z]{2})'/) ?? (typeof destLocation.countryCode === "string" && /^[a-z]{2}$/.test(destLocation.countryCode) ? destLocation.countryCode : null),
-          breadcrumb: crumbs
+        const hasUndatedMetaSearch = result.searchMeta && !result.searchMeta.dates;
+        if (!headingMatch && (result.__typename === "Redirect" || hasUndatedMetaSearch)) {
+          return {
+            error: fail(
+              "search_not_accepted",
+              "Booking.com did not run the search. It does that for a destination it cannot resolve and for dates in the past or beyond its bookable window (observed to end about 16 months ahead); the tool cannot tell which applied."
+            )
+          };
+        }
+        if (!headingMatch) {
+          return {
+            error: fail(
+              "site_changed",
+              "The results page has no 'N properties found' heading; Booking.com's markup may have changed."
+            )
+          };
+        }
+
+        const { shownCurrency, configCurrency } = readCurrencyState(doc, html, appContext);
+        const datesState = readDatesState(html, metaDates);
+        const occupancyText = text(getByTestId(doc, "occupancy-config"));
+        const occupancyCounts = parseOccupancy(occupancyText);
+        const missingSearchState = !configCurrency
+          || !occupancyCounts.adults
+          || !occupancyCounts.rooms;
+        if (missingSearchState) {
+          return {
+            error: fail(
+              "site_changed",
+              "The results page does not expose the currency and guests it searched; Booking.com's markup may have changed."
+            )
+          };
+        }
+
+        const namesOneCurrency = /^[A-Z]{3}$/.test(shownCurrency)
+          && shownCurrency === configCurrency;
+        if (shownCurrency !== currentQuery.currency || configCurrency !== currentQuery.currency) {
+          const shownCurrencyDescription = namesOneCurrency
+            ? shownCurrency
+            : "prices in a mix of currencies or one it does not label with a code";
+          return {
+            error: fail(
+              "currency_mismatch",
+              "Booking.com is showing "
+                + shownCurrencyDescription
+                + ", not "
+                + currentQuery.currency
+                + ". This tool never changes the site's currency: pass the currency the site shows, or change it in the site's currency picker first."
+            )
+          };
+        }
+
+        const hasCurrencyConfig = /\bb_selected_currency\s*:/.test(html);
+        if (!hasCurrencyConfig && !result.searchMeta) {
+          return {
+            error: fail(
+              "site_changed",
+              "The results page does not expose the dates it searched; Booking.com's markup may have changed."
+            )
+          };
+        }
+        if (
+          result.searchMeta
+          && meta.dates
+          && (!datesState.checkIn || !datesState.checkOut || !datesState.interval)
+        ) {
+          return {
+            error: fail(
+              "site_changed",
+              "The results page's search data has dates in an unexpected form; Booking.com's markup may have changed."
+            )
+          };
+        }
+        if (!datesState.checkIn || !datesState.checkOut || !datesState.interval) {
+          return {
+            error: fail(
+              "search_not_applied",
+              "Booking.com did not apply the dates "
+                + currentQuery.check_in
+                + " to "
+                + currentQuery.check_out
+                + " (it ignores dates it cannot book, such as dates in the past) and returned an undated search."
+            )
+          };
+        }
+
+        const appliedDifferentRequest = datesState.checkIn !== currentQuery.check_in
+          || datesState.checkOut !== currentQuery.check_out
+          || datesState.interval !== nights
+          || occupancyCounts.adults !== currentQuery.adults
+          || occupancyCounts.children !== currentQuery.children_ages.length
+          || occupancyCounts.rooms !== 1;
+        if (appliedDifferentRequest) {
+          return {
+            error: fail(
+              "search_not_applied",
+              "Booking.com searched "
+                + datesState.checkIn
+                + " to "
+                + datesState.checkOut
+                + " for "
+                + occupancyText
+                + ", not the "
+                + currentQuery.check_in
+                + " to "
+                + currentQuery.check_out
+                + ", "
+                + currentQuery.adults
+                + " adults, "
+                + currentQuery.children_ages.length
+                + " children, 1 room requested."
+            )
+          };
+        }
+
+        const hasProfileMarker = !!getByTestId(doc, "header-profile");
+        const hasSignInMarker = !!getByTestId(doc, "header-sign-in-button");
+        const signedIn = hasProfileMarker === hasSignInMarker ? null : hasProfileMarker;
+        return {
+          error: null,
+          result,
+          meta,
+          destinationLocation,
+          headingMatch,
+          shownCurrency,
+          datesState,
+          occupancyText,
+          occupancyCounts,
+          signedIn
         };
-        const effective = { check_in: checkIn, check_out: checkOut, nights: interval, adults: occ.adults, children: occ.children, rooms: occ.rooms, currency: shownCurrency, signed_in: signedIn };
-        if (totalFound === 0 && cardEls.length) return fail("site_changed", "The heading reports 0 properties but the page lists property cards; Booking.com's markup may have changed.");
-        if (totalFound === 0) return { status: "no_results", observed_at: observedAt, query, effective, destination: dest, total_found: 0, message: "Booking.com found no properties for this destination, dates and filters." };
-        if (!cardEls.length) return fail("site_changed", "The heading reports " + totalFound + " properties but no property cards were readable; Booking.com's markup may have changed.");
+      };
+      const buildSearchSuccessOutput = ({
+        currentQuery,
+        observedAt,
+        params,
+        destinationResult,
+        effective,
+        totalFound,
+        propertyDetails,
+        warnings,
+        shownCurrency,
+        datesState,
+        occupancyCounts
+      }) => ({
+        status: "ok",
+        observed_at: observedAt,
+        query: currentQuery,
+        effective,
+        price_basis: {
+          scope: "stay_total",
+          nights: datesState.interval,
+          adults: occupancyCounts.adults,
+          children: occupancyCounts.children,
+          currency: shownCurrency,
+          taxes_and_fees: "not_itemized_on_results_card"
+        },
+        destination: destinationResult,
+        total_found: totalFound,
+        returned: propertyDetails.properties.length,
+        has_more: totalFound > propertyDetails.properties.length,
+        results_url: ORIGIN + "/searchresults.html?" + params.toString(),
+        warnings,
+        properties: propertyDetails.properties
+      });
+      const parseResultsPage = ({ response, html, currentQuery, nights, observedAt, params }) => {
+        const responseState = validateResultsResponse(response, html);
+        if (responseState.error) return responseState.error;
 
-        const warnings = [];
-        if (signedIn) warnings.push("The browser is signed in to Booking.com, so prices may include member (Genius) discounts.");
-        if (ages.length) warnings.push("The results page echoes only the number of children, so the ages sent could not be confirmed.");
-        const properties = [];
-        const seen = new Set();
-        let unpriced = 0, unscored = 0, skipped = 0;
-        for (const card of cardEls) {
-          if (properties.length >= limit) break;
-          const link = pickTid(card, "title-link");
-          let url = null;
-          try {
-            const u = new URL(link && link.getAttribute("href"), ORIGIN);
-            if (u.origin === ORIGIN && (ORIGIN + u.pathname).length <= 300 && /^\/hotel\/[a-z]{2}\/[A-Za-z0-9._-]+\.html$/.test(u.pathname)) url = ORIGIN + u.pathname;
-          } catch (e) { url = null; }
-          const name = text(pickTid(card, "title"));
-          if (!url || !name || seen.has(url)) { skipped++; continue; }
-          seen.add(url);
-          const scoreLink = pickTid(card, "review-score-link");
-          const scoreMatch = /Scored\s+([\d.]+),\s*([^,]+),\s*([\d,]+)\s+reviews?/i.exec(scoreLink ? scoreLink.getAttribute("aria-label") || "" : "") || /Scored\s+([\d.]+)\s+[\d.]+\s+(.+?)\s+([\d,]+)\s+reviews?/i.exec(text(pickTid(card, "review-score")));
-          const review = scoreMatch ? { score: Number(scoreMatch[1]), label: scoreMatch[2].trim().slice(0, 600) || null, count: Number(scoreMatch[3].replace(/,/g, "")) } : null;
-          const starEl = pickTid(card, "rating-stars") || pickTid(card, "rating-squares");
-          const starLabel = starEl ? (starEl.closest("[aria-label]") || starEl).getAttribute("aria-label") || "" : "";
-          const starMatch = /(\d(?:\.\d)?)\s+out of 5/i.exec(starLabel);
-
-          let unit = null;
-          const units = pickTid(card, "recommended-units");
-          const unitName = units && units.querySelector("h4") ? text(units.querySelector("h4")) : "";
-          if (unitName) {
-            const configEl = pickTid(units, "property-card-unit-configuration");
-            let beds = null, left = null;
-            for (const li of units.querySelectorAll("li")) {
-              const lines = [...li.querySelectorAll("div")].filter(d => !d.children.length && !(configEl && configEl.contains(d))).map(text).filter(Boolean);
-              const leftMatch = /We have (\d+) left/i.exec(lines.join(" "));
-              if (leftMatch) left = Number(leftMatch[1]);
-              else if (configEl && li.contains(configEl) && lines.length) beds = lines[0];
-            }
-            const unitText = rawText(units);
-            unit = { name: unitName, details: configEl ? text(configEl) : null, beds, free_cancellation: /free cancellation/i.test(unitText), breakfast_included: /breakfast included/i.test(unitText), units_left: left };
-          }
-
-          const rate = pickTid(card, "availability-rate-information");
-          let price = null;
-          if (rate) {
-            const spans = [...rate.querySelectorAll("[data-testid=\"price-and-discounted-price\"]")].map(text);
-            const rateText = rawText(rate);
-            const struck = /Original price\s+(.+?)\.?\s+Current price/i.exec(rateText);
-            const totalText = spans.length ? spans[spans.length - 1] : "";
-            if ([...spans, struck ? struck[1] : ""].some(differentCurrency)) return fail("currency_mismatch", "A result price explicitly names a different currency; no price was converted or setting changed.");
-            if (totalText) price = { total: amount(totalText), original_total: struck ? amount(struck[1]) : null, per_night_average: spans.length > 1 ? amount(spans[0]) : null, total_text: totalText, additional_charges_may_apply: /additional charges may apply/i.test(rateText), members_only: !!pickTid(rate, "genius-rate-sharing-sign-in-prompt") || /members-only price/i.test(rateText) };
-          }
-          if (!price || price.total === null) unpriced++;
-          if (!review) unscored++;
-          properties.push({
-            rank: properties.length + 1, name, property_url: url,
-            area: text(pickTid(card, "address-link")) || null, distance_from_center: text(pickTid(card, "distance")) || null,
-            star_rating: starMatch ? Number(starMatch[1]) : null, review, unit, price,
-            deal_labels: [...card.querySelectorAll("[data-testid=\"property-card-deal\"]")].map(text).filter(Boolean).slice(0, 20),
-            preferred_plus: !!pickTid(card, "preferred-badge")
+        try {
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const searchState = parseSearchState({
+            doc,
+            html,
+            currentQuery,
+            nights,
+            botPage: responseState.botPage
           });
+          if (searchState.error) return searchState.error;
+
+          const destinationResult = buildDestinationResult(
+            doc,
+            html,
+            searchState.meta,
+            searchState.destinationLocation,
+            searchState.headingMatch
+          );
+          const effective = buildEffectiveState(
+            searchState.datesState,
+            searchState.occupancyCounts,
+            searchState.shownCurrency,
+            searchState.signedIn
+          );
+
+          const totalFound = Number(searchState.headingMatch[2].replace(/,/g, ""));
+          const cards = [...doc.querySelectorAll('[data-testid="property-card"]')];
+          if (totalFound === 0 && cards.length) {
+            return fail(
+              "site_changed",
+              "The heading reports 0 properties but the page lists property cards; Booking.com's markup may have changed."
+            );
+          }
+          if (totalFound === 0) {
+            return {
+              status: "no_results",
+              observed_at: observedAt,
+              query: currentQuery,
+              effective,
+              destination: destinationResult,
+              total_found: 0,
+              message: "Booking.com found no properties for this destination, dates and filters."
+            };
+          }
+          if (!cards.length) {
+            return fail(
+              "site_changed",
+              "The heading reports "
+                + totalFound
+                + " properties but no property cards were readable; Booking.com's markup may have changed."
+            );
+          }
+
+          const propertyDetails = collectProperties(
+            cards,
+            currentQuery.limit,
+            currentQuery.currency
+          );
+          if (propertyDetails.error) return propertyDetails.error;
+          if (!propertyDetails.properties.length) {
+            return fail(
+              "site_changed",
+              "None of the "
+                + cards.length
+                + " property cards had a readable name and property URL; Booking.com's markup may have changed."
+            );
+          }
+
+          const membersOnly = propertyDetails.properties.filter(property => {
+            return property.price && property.price.members_only;
+          }).length;
+          const warnings = collectWarnings({
+            signedIn: searchState.signedIn,
+            childrenCount: currentQuery.children_ages.length,
+            membersOnly,
+            properties: propertyDetails.properties,
+            totalFound,
+            unscored: propertyDetails.unscored,
+            unpriced: propertyDetails.unpriced,
+            skipped: propertyDetails.skipped
+          });
+
+          const output = buildSearchSuccessOutput({
+            currentQuery,
+            observedAt,
+            params,
+            destinationResult,
+            effective,
+            totalFound,
+            propertyDetails,
+            warnings,
+            shownCurrency: searchState.shownCurrency,
+            datesState: searchState.datesState,
+            occupancyCounts: searchState.occupancyCounts
+          });
+          const outputBytes = new TextEncoder().encode(JSON.stringify(output)).length;
+          return outputBytes > 200000
+            ? fail(
+                "site_changed",
+                "The readable result data exceeds the supported output size; request fewer properties."
+              )
+            : output;
+        } catch {
+          return context.signal?.aborted
+            ? fail("canceled", "The search was canceled.")
+            : fail(
+                "site_error",
+                "The search request failed or timed out; no booking or setting was changed."
+              );
         }
-        if (!properties.length) return fail("site_changed", "None of the " + cardEls.length + " property cards had a readable name and property URL; Booking.com's markup may have changed.");
-        const membersOnly = properties.filter(prop => prop.price && prop.price.members_only).length;
-        if (membersOnly) warnings.push(membersOnly + " returned properties show a members-only price that needs signing in; for those, price.total includes a member discount a signed-out visitor is not given, by an amount the card does not show (see get_property).");
-        if (properties.length > totalFound) warnings.push("Booking.com counted " + totalFound + " matching " + (totalFound === 1 ? "property" : "properties") + "; the remaining " + (properties.length - totalFound) + " returned " + (properties.length - totalFound === 1 ? "is a nearby property" : "are nearby properties") + " it added to the results.");
-        if (unscored) warnings.push(unscored + " returned properties showed no review score on the results card; Booking.com sometimes serves cards without it, so this does not prove the property has no reviews (get_property reads its page).");
-        if (unpriced) warnings.push(unpriced + " returned properties showed no readable price on the results card.");
-        if (skipped) warnings.push(skipped + " result cards were skipped because they had no name or a non-property URL, or repeated a property.");
-        const output = {
-          status: "ok", observed_at: observedAt, query, effective,
-          price_basis: { scope: "stay_total", nights: interval, adults: occ.adults, children: occ.children, currency: shownCurrency, taxes_and_fees: "not_itemized_on_results_card" },
-          destination: dest, total_found: totalFound, returned: properties.length, has_more: totalFound > properties.length,
-          results_url: ORIGIN + "/searchresults.html?" + params.toString(), warnings, properties
-        };
-        return new TextEncoder().encode(JSON.stringify(output)).length > 200000 ? fail("site_changed", "The readable result data exceeds the supported output size; request fewer properties.") : output;
-      } catch {
-        return context.signal?.aborted ? fail("canceled", "The search was canceled.") : fail("site_error", "The search request failed or timed out; no booking or setting was changed.");
+      };
+
+      const validation = validateInput(input);
+      if (validation.status === "error") return validation;
+      const query = validation.query;
+      const nights = validation.nights;
+
+      if (context.signal?.aborted) {
+        return fail("canceled", "The search was canceled before any request.");
       }
+      const pageError = validateCurrentPage();
+      if (pageError) return pageError;
+
+      const params = buildSearchParams(query);
+      const observedAt = new Date().toISOString();
+      const fetchResult = await fetchResultsPage(params);
+      if (fetchResult.status === "error") return fetchResult;
+      if (context.signal?.aborted) return fail("canceled", "The search was canceled.");
+
+      return parseResultsPage({
+        response: fetchResult.response,
+        html: fetchResult.html,
+        currentQuery: query,
+        nights,
+        observedAt,
+        params
+      });
     }
   }];
 })()
