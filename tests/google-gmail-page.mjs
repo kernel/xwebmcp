@@ -6,8 +6,8 @@ import { runInNewContext } from "node:vm";
 export const ORIGIN = "https://mail.google.com";
 export const ACCOUNT = "owner@example.com";
 export const registry = JSON.parse(readFileSync(new URL("../registry.json", import.meta.url), "utf8"));
-export const GMAIL_TOOLS = registry.tools.filter(entry => entry.domain === "google.com" && entry.url_patterns[0] === "https://mail.google.com/*").map(entry => entry.tool);
-const sources = Object.fromEntries(GMAIL_TOOLS.map(name => [name, readFileSync(new URL(`../domains/google.com/${name}.js`, import.meta.url), "utf8")]));
+export const GMAIL_TOOLS = registry.tools.filter(entry => entry.domain === "mail.google.com").map(entry => entry.tool);
+const sources = Object.fromEntries(GMAIL_TOOLS.map(name => [name, readFileSync(new URL(`../domains/mail.google.com/${name}.js`, import.meta.url), "utf8")]));
 // The tool's metadata as plain data of this realm, plus its execute function.
 export const definition = name => {
   const [tool] = runInNewContext(`(${sources[name].trim()})`, { URL });
