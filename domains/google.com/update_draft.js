@@ -1605,43 +1605,48 @@
           }
           gmuReadyToPress(run, "No filter was created.");
           form.button.click();
-          // The filter this call created, read from the mailbox's filter list: null when it is not there, undefined when
-          // the list could not be read. It is the one filter that was not there before and that stores exactly what was
-          // asked for and nothing else: the criteria fields, the size condition ([bytes, 1 for smaller, 2 for the unit
-          // bytes], worded smaller:/larger: in the criteria text) or none, and each action in its own slot of the
+          // What the mailbox's filter list shows that was not there before: the ids of the new filters, and the one of
+          // them, if exactly one, that is this call's filter. Undefined when the list could not be read. This call's
+          // filter stores exactly what was asked for and nothing else: the criteria fields, the size condition as
+          // [bytes, 1 for smaller or 0 for larger, 2 for the unit bytes] or none, and each action in its own slot of the
           // record: mark as read, star, the label, skip the Inbox, delete, 1 or 2 for always or never important, the
-          // category. How "never send to Spam" is stored was not observed (it is one of the two slots left), so a filter
-          // asked to do that only counts when one of them is set, and no filter counts that has one set unasked.
+          // category. How "never send to Spam" is stored was not observed (it is in one of the slots otherwise left
+          // empty), so a filter asked to do that cannot be recognised, and no filter counts that has such a slot set.
           const empty = value => value === null || value === undefined || value === 0 || value === "";
           const mine = record => {
             const c = Array.isArray(record[2]) ? record[2] : [], stored = Array.isArray(c[8]) ? c[8] : [], asked = name => plan.checks.includes(name);
-            const size = plan.size === null ? empty(stored[0]) && (!/(?:^|\s)(?:smaller|larger):\d/.test(String(record[1] || "")) || /(?:smaller|larger):\d/.test(plan.has))
-              : stored[0] === plan.size && stored[2] === 2 && new RegExp("(?:^|\\s)" + (plan.larger ? "larger" : "smaller") + ":" + plan.size + "(?:\\s|$)").test(String(record[1] || ""));
-            return [plan.from, plan.to, plan.subject, plan.has, plan.hasnot].every((value, index) => (c[index] || "") === value) && (c[5] === 1) === plan.attach && size
+            return [plan.from, plan.to, plan.subject, plan.has, plan.hasnot].every((value, index) => (c[index] || "") === value) && (c[5] === 1) === plan.attach
+              && (plan.size === null ? empty(stored[0]) : stored[0] === plan.size && stored[1] === (plan.larger ? 0 : 1) && stored[2] === 2)
               && [[3, "Mark as read"], [4, "Star it"], [6, "Skip the Inbox (Archive it)"], [7, "Delete it"]].every(([slot, name]) => (asked(name) ? record[slot] === 1 : empty(record[slot])))
               && (record[5] || null) === plan.label && (record[13] || null) === plan.category_label
               && (asked("Always mark it as important") ? record[11] === 1 : asked("Never mark it as important") ? record[11] === 2 : empty(record[11]))
-              && (!empty(record[9]) || !empty(record[12])) === asked("Never send it to Spam") && [8, 10, 14, 15].every(slot => empty(record[slot]));
+              && !asked("Never send it to Spam") && [8, 9, 10, 12, 14, 15].every(slot => empty(record[slot]));
           };
           const listed = async () => {
             let now = null;
             try { now = await gmSnapshot(session); } catch { return undefined; }
-            const fresh = now.filters.filter(record => !known.has(record[0]) && mine(record));
-            return fresh.length === 1 ? fresh[0] : null;
+            const fresh = now.filters.filter(record => !known.has(record[0])), matching = fresh.filter(mine);
+            return { fresh: fresh.map(record => String(record[0])), record: matching.length === 1 ? matching[0] : null };
           };
-          let dialog = "";
-          let created = await gmuUntil(run, async () => (dialog = gmuDialogText()) || await listed(), 20000, 600);
+          let dialog = "", seen = null;
+          let created = await gmuUntil(run, async () => { if ((dialog = gmuDialogText())) return dialog; seen = await listed() || seen; return seen && seen.record; }, 20000, 600);
           if (dialog) {
             // Google sometimes wants the user to pass a sign-in check before a filter is changed: a dialog that belongs
-            // to this press and that only a person can pass. It is answered Cancel, and the filter list then says whether
-            // anything was created after all. Any other dialog is left alone, with the outcome unknown.
-            created = /verify it.s you/i.test(dialog) && await gmuCancelDialogs(run) ? await listed() : undefined;
-            if (created === null) {
+            // to this press and that only a person can pass. It is answered Cancel, and the filter list, read within
+            // the call's time like every other read, then says whether anything was created after all: nothing new means
+            // no filter. Any other dialog is left alone, with the outcome unknown.
+            seen = /verify it.s you/i.test(dialog) && await gmuCancelDialogs(run) ? await gmuUntil(run, listed, 8000, 600) : null;
+            if (seen && !seen.fresh.length) {
               gmuRestore(run);
               gmStop("not_authenticated", "Gmail did not create the filter. It said: \"" + dialog + "\", which was answered Cancel. This is Google's own sign-in check before a filter change, which only a person can pass: ask the user to create or edit a filter by hand in this tab once, then call again." + GMU_FILTER_UNTOUCHED);
             }
+            created = seen ? seen.record : null;
           }
-          if (!created) gmStop("outcome_unknown", "\"Create filter\" was pressed once, but the mailbox's filter list did not show the new filter within the wait" + (dialog ? " (Gmail said: \"" + dialog + "\")" : "") + ". Do not create it again blindly: check list_filters first.");
+          if (!created) {
+            gmStop("outcome_unknown", "\"Create filter\" was pressed once, but the mailbox's filter list did not show a new filter that stores exactly what was asked for within the wait" + (dialog ? " (Gmail said: \"" + dialog + "\")" : "")
+              + (seen && seen.fresh.length ? ". It does show " + seen.fresh.length + " new filter(s) (" + seen.fresh.join(", ").slice(0, 200) + ") whose stored settings could not be matched to the request" + (plan.checks.includes("Never send it to Spam") ? "; how Gmail stores \"never send to Spam\" is not known to this tool, so such a filter can never be confirmed here" : "") : "")
+              + ". Do not create it again blindly: check list_filters and Gmail's filter settings first.");
+          }
           if (location.hash.startsWith("#create-filter/")) gmuRestore(run);
           return created;
         } catch (error) {
