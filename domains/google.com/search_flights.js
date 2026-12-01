@@ -1018,32 +1018,89 @@
     },
     execute: async (input, context = {}) => {
       const args = input || {};
-      const passengers = args.passengers ?? 1, cabin = args.cabin ?? "economy", currency = args.currency ?? "USD", view = args.view ?? "best", limit = args.limit ?? 50;
-      const echo = { trip_type: typeof args.trip_type === "string" ? args.trip_type : null, passengers: Number.isInteger(passengers) ? passengers : null, cabin: typeof cabin === "string" ? cabin : null, currency: typeof currency === "string" ? currency : null, view: typeof view === "string" ? view : null };
+      const passengers = args.passengers ?? 1;
+      const cabin = args.cabin ?? "economy";
+      const currency = args.currency ?? "USD";
+      const view = args.view ?? "best";
+      const limit = args.limit ?? 50;
+      const echo = {
+        trip_type: typeof args.trip_type === "string" ? args.trip_type : null,
+        passengers: Number.isInteger(passengers) ? passengers : null,
+        cabin: typeof cabin === "string" ? cabin : null,
+        currency: typeof currency === "string" ? currency : null,
+        view: typeof view === "string" ? view : null
+      };
       let resultsUrl = "";
+      const unknownPageDescription = () => {
+        const note = "Starts a new Google Flights search (navigates the tab).";
+        return {
+          page: null,
+          view: null,
+          sort: null,
+          filters: null,
+          results: null,
+          flights: [],
+          warnings: [],
+          registered_tools: { known: false, names: [] },
+          available_actions: [{
+            tool: "search_flights",
+            enabled: true,
+            registered: null,
+            changes_page: true,
+            input: null,
+            requires: "valid origin, destination, depart_date and trip_type (plus return_date for round_trip)",
+            choices: null,
+            note
+          }],
+          next_steps: ["The current page could not be read; its controls are unknown. Call get_page_context there, or search_flights again with corrected input."]
+        };
+      };
       // Failures still describe the page the tab is on (read-only) so the caller sees what it can do next; when the page
       // cannot be read, its controls are reported as unknown (null) and only a new search is suggested.
       const describe = async () => {
         try {
           const here = (await pageInfo()).url;
-          if (/^https:\/\/(www\.)?google\.com\/travel\//.test(here)) return (await js(readResults, { arg: { view: null, settle_ms: 1500, limit } })).envelope;
-        } catch { /* fall through to unknown */ }
-        const note = "Starts a new Google Flights search (navigates the tab).";
-        return {
-          page: null, view: null, sort: null, filters: null, results: null, flights: [], warnings: [], registered_tools: { known: false, names: [] },
-          available_actions: [{ tool: "search_flights", enabled: true, registered: null, changes_page: true, input: null, requires: "valid origin, destination, depart_date and trip_type (plus return_date for round_trip)", choices: null, note }],
-          next_steps: ["The current page could not be read; its controls are unknown. Call get_page_context there, or search_flights again with corrected input."]
-        };
+          const onGoogleTravel = /^https:\/\/(www\.)?google\.com\/travel\//.test(here);
+          if (!onGoogleTravel) {
+            return unknownPageDescription();
+          }
+          return (await js(readResults, {
+            arg: { view: null, settle_ms: 1500, limit }
+          })).envelope;
+        } catch {
+          return unknownPageDescription();
+        }
       };
-      const fail = async (message, status = "error") => ({ ...await describe(), status, message, results_url: resultsUrl, request: echo, view_clicked: false });
+      const fail = async (message, status = "error") => ({
+        ...await describe(),
+        status,
+        message,
+        results_url: resultsUrl,
+        request: echo,
+        view_clicked: false
+      });
       const problem = validate(args);
       if (problem) return fail("INVALID_INPUT: " + problem + " Nothing was searched.", "invalid_input");
 
-      const tfs = encodeTfs({ ...args, return_date: args.trip_type === "round_trip" ? args.return_date : undefined, passengers, cabin });
-      const url = "https://www.google.com/travel/flights/search?" + new URLSearchParams({ tfs, hl: "en", gl: "US", curr: currency });
+      const searchInput = {
+        ...args,
+        return_date: args.trip_type === "round_trip" ? args.return_date : undefined,
+        passengers,
+        cabin
+      };
+      const tfs = encodeTfs(searchInput);
+      const url = "https://www.google.com/travel/flights/search?" + new URLSearchParams({
+        tfs,
+        hl: "en",
+        gl: "US",
+        curr: currency
+      });
       const deadline = Date.now() + 110000;
       const remaining = cap => Math.max(1, Math.min(cap, Math.floor((deadline - Date.now()) / 1000)));
-      const isFlightsPage = href => { const u = new URL(href); return /(^|\.)google\.com$/.test(u.hostname) && u.pathname.startsWith("/travel/flights"); };
+      const isFlightsPage = href => {
+        const parsed = new URL(href);
+        return /(^|\.)google\.com$/.test(parsed.hostname) && parsed.pathname.startsWith("/travel/flights");
+      };
       try {
         const target = context.matches?.[0]?.top_target_id;
         if (target && (await currentTab()).targetId !== target) await switchTab(target);
@@ -1072,25 +1129,69 @@
           const visible = e => e.getClientRects().length > 0;
           const started = Date.now();
           let rowsSeenAt = 0;
+          const tooFarInFutureText = () => {
+            return (document.body?.innerText.match(/[^\n]*too far in the future[^\n]*/i) || [])[0];
+          };
+          const unknownAirportField = blank => {
+            return /^Where from/.test(blank.getAttribute("aria-label")) ? "origin" : "destination";
+          };
+          const siteErrorText = body => {
+            return body.match(/[^\n]*(?:Something went wrong|An error occurred|Try again later)[^\n]*/i)[0];
+          };
           const check = () => {
-            const live = [...document.querySelectorAll("[aria-live]")].map(e => e.textContent.replace(/\s+/g, " ").trim());
+            const live = [...document.querySelectorAll("[aria-live]")].map(element => {
+              return element.textContent.replace(/\s+/g, " ").trim();
+            });
             const rows = [...document.querySelectorAll("li.pIav2d")].filter(visible).length;
-            if (live.some(t => /^\d+ results? returned/i.test(t))) return { state: "results" };
-            const empty = live.find(t => /^No results returned/i.test(t));
+            if (live.some(text => /^\d+ results? returned/i.test(text))) {
+              return { state: "results" };
+            }
+            const empty = live.find(text => /^No results returned/i.test(text));
             // Dates past Google's booking window also announce no results; keep the reason Google prints. Rows under a
             // "No results returned" announcement (Google's Cheapest tab) are results, read once they stop changing.
-            if (empty && !rows) return { state: "no_results", text: [empty, (document.body?.innerText.match(/[^\n]*too far in the future[^\n]*/i) || [])[0]].filter(Boolean).join(" ") };
-            if (location.pathname.startsWith("/sorry")) return { state: "blocked" };
+            if (empty && !rows) {
+              return {
+                state: "no_results",
+                text: [empty, tooFarInFutureText()].filter(Boolean).join(" ")
+              };
+            }
+            if (location.pathname.startsWith("/sorry")) {
+              return { state: "blocked" };
+            }
             // Google drops an airport code it does not know and leaves that search box empty, with no results.
-            const blank = [...document.querySelectorAll('input[aria-label^="Where from?"], input[aria-label^="Where to?"]')].find(i => visible(i) && !i.value.trim());
-            if (blank && Date.now() - started > 3000 && !rows) return { state: "unknown_airport", field: /^Where from/.test(blank.getAttribute("aria-label")) ? "origin" : "destination" };
+            const blank = [...document.querySelectorAll('input[aria-label^="Where from?"], input[aria-label^="Where to?"]')]
+              .find(input => visible(input) && !input.value.trim());
+            if (blank && Date.now() - started > 3000 && !rows) {
+              return {
+                state: "unknown_airport",
+                field: unknownAirportField(blank)
+              };
+            }
             const body = document.body?.innerText || "";
-            if (/Something went wrong|An error occurred|Try again later/i.test(body) && !rows) return { state: "site_error", text: body.match(/[^\n]*(?:Something went wrong|An error occurred|Try again later)[^\n]*/i)[0] };
-            if (rows) { rowsSeenAt ||= Date.now(); if (Date.now() - rowsSeenAt > 8000) return { state: "results" }; } else rowsSeenAt = 0;
-            if (Date.now() - started > timeoutMs) return { state: "pending" };
+            if (/Something went wrong|An error occurred|Try again later/i.test(body) && !rows) {
+              return {
+                state: "site_error",
+                text: siteErrorText(body)
+              };
+            }
+            if (rows) {
+              rowsSeenAt ||= Date.now();
+              if (Date.now() - rowsSeenAt > 8000) {
+                return { state: "results" };
+              }
+            } else {
+              rowsSeenAt = 0;
+            }
+            if (Date.now() - started > timeoutMs) {
+              return { state: "pending" };
+            }
             return null;
           };
-          const tick = () => { const value = check(); if (value) resolve(value); else setTimeout(tick, 250); };
+          const tick = () => {
+            const value = check();
+            if (value) resolve(value);
+            else setTimeout(tick, 250);
+          };
           tick();
         }), { arg: remaining(25) * 1000 }); // one js() call is cut off by CDP after 30 s
         resultsUrl = (await pageInfo()).url;
@@ -1099,20 +1200,70 @@
         if (readiness.state === "site_error") return fail("SITE_ERROR: " + readiness.text.slice(0, 300));
         if (readiness.state === "pending") return fail("RESULTS_TIMEOUT: Google Flights neither announced results nor an explicit no-results state.");
 
-        const page = await js(readResults, { arg: { view, settle_ms: remaining(25) * 1000, limit } });
+        const page = await js(readResults, {
+          arg: { view, settle_ms: remaining(25) * 1000, limit }
+        });
         const envelope = page.envelope;
         resultsUrl = envelope.page.url;
-        const out = { ...envelope, results_url: resultsUrl, request: echo, view_clicked: page.view_clicked };
-        if (envelope.page.leg !== "departing") return { ...out, status: "error", message: "UNEXPECTED_PAGE: the results page is not showing departing flights for this search." };
-        if (envelope.status === "no_results") return { ...out, message: readiness.text || envelope.message };
-        if (page.view_clicked && !page.view_confirmed) return { ...out, status: "unconfirmed", message: "Google opened the " + (envelope.view.active || "other") + " tab; the tool clicked " + view + " once but Google did not confirm it and settle its list. Inspect with get_page_context; do not click again blindly." };
+        const out = {
+          ...envelope,
+          results_url: resultsUrl,
+          request: echo,
+          view_clicked: page.view_clicked
+        };
+        if (envelope.page.leg !== "departing") {
+          return {
+            ...out,
+            status: "error",
+            message: "UNEXPECTED_PAGE: the results page is not showing departing flights for this search."
+          };
+        }
+        if (envelope.status === "no_results") {
+          return {
+            ...out,
+            message: readiness.text || envelope.message
+          };
+        }
+        if (page.view_clicked && !page.view_confirmed) {
+          return {
+            ...out,
+            status: "unconfirmed",
+            message: "Google opened the " + (envelope.view.active || "other") + " tab; the tool clicked " + view + " once but Google did not confirm it and settle its list. Inspect with get_page_context; do not click again blindly."
+          };
+        }
         if (envelope.status !== "ok") return out;
+
         const stops = envelope.filters.stops;
-        if (args.max_stops !== undefined && (stops !== STOP_FILTERS[args.max_stops] || envelope.flights.some(f => f.stops > args.max_stops))) return { ...out, status: "error", message: "FILTER_NOT_APPLIED: Google's Stops filter shows " + stops + " instead of " + STOP_FILTERS[args.max_stops] + ", or rows have more stops; the rows below are not a " + STOP_FILTERS[args.max_stops] + " list." };
-        if (!envelope.view.choices.some(c => c.view === view)) return { ...out, status: "unavailable", message: "Google does not offer a " + view + " tab on this results page" + (envelope.view.active ? " (it shows " + envelope.view.active + ")" : "") + "; the rows below are Google's list as shown, not a " + view + " view." };
-        if (envelope.view.active !== view) return { ...out, status: "unconfirmed", message: "Google shows the " + envelope.view.active + " tab, not " + view + ". Inspect with get_page_context or call set_results_view; the rows below are not a " + view + " view." };
-        const labels = [...new Set(envelope.flights.map(f => f.price?.currency).filter(Boolean))];
-        const warnings = labels.some(code => code !== currency) ? [...envelope.warnings, `Google labeled prices as ${labels.join(", ")}, not the requested ${currency}; price.currency reports what the page labeled.`] : envelope.warnings;
+        const maxStopsMismatch = args.max_stops !== undefined && (
+          stops !== STOP_FILTERS[args.max_stops]
+          || envelope.flights.some(flight => flight.stops > args.max_stops)
+        );
+        if (maxStopsMismatch) {
+          return {
+            ...out,
+            status: "error",
+            message: "FILTER_NOT_APPLIED: Google's Stops filter shows " + stops + " instead of " + STOP_FILTERS[args.max_stops] + ", or rows have more stops; the rows below are not a " + STOP_FILTERS[args.max_stops] + " list."
+          };
+        }
+        const offeredViews = envelope.view.choices.map(choice => choice.view);
+        if (!offeredViews.includes(view)) {
+          return {
+            ...out,
+            status: "unavailable",
+            message: "Google does not offer a " + view + " tab on this results page" + (envelope.view.active ? " (it shows " + envelope.view.active + ")" : "") + "; the rows below are Google's list as shown, not a " + view + " view."
+          };
+        }
+        if (envelope.view.active !== view) {
+          return {
+            ...out,
+            status: "unconfirmed",
+            message: "Google shows the " + envelope.view.active + " tab, not " + view + ". Inspect with get_page_context or call set_results_view; the rows below are not a " + view + " view."
+          };
+        }
+        const labels = [...new Set(envelope.flights.map(flight => flight.price?.currency).filter(Boolean))];
+        const warnings = labels.some(code => code !== currency)
+          ? [...envelope.warnings, `Google labeled prices as ${labels.join(", ")}, not the requested ${currency}; price.currency reports what the page labeled.`]
+          : envelope.warnings;
         return { ...out, warnings };
       } catch (error) {
         return fail(String(error?.message || error).replace(/^Error: /, "").split("\n")[0].slice(0, 500));
