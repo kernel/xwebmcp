@@ -5,9 +5,9 @@ import { librarySource, uiLibrarySource } from "./google-gmail-page.mjs";
 
 // lib/google-gmail-ui.js is plain page JavaScript that builds on lib/google-gmail.js; evaluate both once and hand
 // back the pieces that need no page.
-const NAMES = ["gmuAddresses", "gmuText", "gmuAttachments", "gmuContent", "gmuFilterPlan", "gmuLetters", "gmuHolds", "gmuToken", "gmuUntil", "gmuRun", "gmuRestore", "GMU_ATTACHMENT_LIMIT", "GMU_BUDGET_MS", "gmViewUrl"];
+const NAMES = ["gmuAddresses", "gmuAttachments", "gmuContent", "gmuFilterPlan", "gmuLetters", "gmuHolds", "gmuToken", "gmuUntil", "gmuRead", "gmuCall", "gmuRun", "gmuRestore", "GMU_ATTACHMENT_LIMIT", "GMU_BUDGET_MS", "gmViewUrl"];
 const load = (page = {}) => runInNewContext(`${librarySource}\n${uiLibrarySource}\n({ ${NAMES.join(", ")} })`, {
-  location: { origin: "https://mail.google.com", hash: "#inbox" }, document: { scripts: [] }, window: {}, crypto: globalThis.crypto, btoa, atob, TextEncoder, JSON, BigInt, setTimeout, ...page
+  location: { origin: "https://mail.google.com", hash: "#inbox" }, document: { scripts: [] }, window: {}, crypto: globalThis.crypto, btoa, atob, TextEncoder, JSON, BigInt, setTimeout, clearTimeout, ...page
 });
 const lib = load();
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -80,14 +80,18 @@ test("a filter request becomes the text Gmail's form is given and the boxes it i
   stops(() => lib.gmuFilterPlan({ from: "a" }, { add_label_ids: ["Label_1", "CATEGORY_SOCIAL", "Label_2"] }), "invalid_input", /at most one user label/);
 });
 
-test("a saved message is recognised by its recipients, subject, text and attachments, whatever markup Gmail gives the text", () => {
+test("a saved message is recognised by its recipients, subject, the start of its text and its exact attachments", () => {
   assert.equal(lib.gmuLetters("Héllo, Wörld! 123 — 日本語 <b>"), "héllowörld123日本語b");
   const message = { to: [{ email: "Ann@Example.com" }, { email: "bob@example.com" }], cc: [], bcc: [{ email: "c@example.com" }], subject: " Hello there ", attachments: [{ filename: "a.txt" }, { filename: "image.png" }],
     html: "<div dir=\"ltr\"><p>Rich&nbsp;<b>text</b> &amp; <a href=\"https://example.com/\">a link</a></p></div><br><div class=\"gmail_quote\">On a day somebody wrote</div>" };
-  const state = { to: ["bob@example.com", "ann@example.com"], cc: [], bcc: ["c@example.com"], subject: "Hello there", text: lib.gmuLetters("Rich text & a link"), files: ["a.txt"] };
+  // The box holds one file and shows one inline image, which Gmail lists as a second attachment; a reply's folded
+  // quote follows the box's text in the stored message.
+  const state = { to: ["bob@example.com", "ann@example.com"], cc: [], bcc: ["c@example.com"], subject: "Hello there", text: lib.gmuLetters("Rich text & a link"), files: ["a.txt"], inline: 1 };
   assert.equal(lib.gmuHolds(message, state), true);
-  for (const change of [{ to: ["ann@example.com"] }, { cc: ["bob@example.com"] }, { bcc: [] }, { subject: "Hello" }, { text: lib.gmuLetters("Rich text and more") }, { files: ["a.txt", "b.txt"] }]) assert.equal(lib.gmuHolds(message, { ...state, ...change }), false, JSON.stringify(change));
-  assert.equal(lib.gmuHolds({ ...message, html: null, subject: null }, { ...state, subject: "", text: "" }), true);
+  for (const change of [{ to: ["ann@example.com"] }, { cc: ["bob@example.com"] }, { bcc: [] }, { subject: "Hello" }, { text: lib.gmuLetters("Rich text and more") }, { text: lib.gmuLetters("text & a link") },
+    { files: ["a.txt", "b.txt"] }, { files: [] }, { files: ["a.txt", "a.txt"] }, { inline: 0 }, { inline: 2 }, { files: ["a.txt", "image.png"], inline: 1 }]) assert.equal(lib.gmuHolds(message, { ...state, ...change }), false, JSON.stringify(change));
+  assert.equal(lib.gmuHolds(message, { ...state, files: ["a.txt", "image.png"], inline: 0 }), true);
+  assert.equal(lib.gmuHolds({ ...message, html: null, subject: null, attachments: [] }, { ...state, subject: "", text: "", files: [], inline: 0 }), true);
 });
 
 test("compose tokens are Gmail's own, waits respect the call's time budget, and the view is restored without its compose part", async () => {
@@ -111,10 +115,21 @@ test("compose tokens are Gmail's own, waits respect the call's time budget, and 
   assert.equal(page.location.hash, "#inbox?compose=new", "a view that did not change is left alone, with whatever windows Gmail has open");
   // A second call fails fast while one runs, and the lock is released when the first ends, even by an error.
   let release;
-  const running = tab.gmuRun(() => new Promise(resolve => { release = resolve; }));
-  await assert.rejects(tab.gmuRun(async () => "second"), error => error.kind === "site_error" && /Another compose or filter tool call is still running/.test(error.message));
+  const call = () => tab.gmuCall(undefined);
+  const running = tab.gmuRun(call(), () => new Promise(resolve => { release = resolve; }));
+  await assert.rejects(tab.gmuRun(call(), async () => "second"), error => error.kind === "site_error" && /Another compose or filter tool call is still running/.test(error.message));
   release("first");
   assert.equal(await running, "first");
-  await assert.rejects(tab.gmuRun(async () => { throw new Error("boom"); }), /boom/);
-  assert.equal(await tab.gmuRun(async run => run.view), "#inbox?compose=new");
+  await assert.rejects(tab.gmuRun(call(), async () => { throw new Error("boom"); }), /boom/);
+  assert.equal(await tab.gmuRun(call(), async run => run.view), "#inbox?compose=new");
+  // The call's clock and cancel signal are those the tool was entered with.
+  const entered = tab.gmuCall({ signal: AbortSignal.abort() });
+  assert.ok(entered.end - Date.now() <= 50000 && entered.end - Date.now() > 49000 && entered.signal.aborted);
+  await assert.rejects(tab.gmuRun(entered, async () => "never"), error => error.kind === "canceled");
+  await assert.rejects(tab.gmuRun(call(), async run => { run.signal = AbortSignal.abort(); run.pressed = true; return tab.gmuUntil(run, () => "never", 1000); }), error => error.kind === "outcome_unknown");
+  // A read that Gmail never answers ends with the call's time; one that fails late is not left unhandled.
+  await assert.rejects(tab.gmuRead({ end: Date.now() + 30 }, () => new Promise(() => {}), "Nothing was done."), error => error.kind === "site_error" && /did not answer within the time this call has\. Nothing was done\./.test(error.message));
+  await assert.rejects(tab.gmuRead({ end: Date.now() + 30 }, () => new Promise((resolve, reject) => setTimeout(() => reject(new Error("late")), 60)), "x"), error => error.kind === "site_error");
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(await tab.gmuRead({ end: Date.now() + 1000 }, async () => 0, "x"), 0);
 });

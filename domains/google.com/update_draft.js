@@ -99,7 +99,9 @@
   // Input and output schemas shared by the mail.google.com tools that compose mail. Inlined after
   // lib/google-gmail-schema.js, whose gmObject, gmResult and message and draft shapes they build on.
   const gmcPick = (shape, names) => Object.fromEntries(names.map(name => [name, shape.properties[name]]));
-  const GMC_ADDRESSES = description => ({ type: "array", maxItems: 100, items: { type: "string", maxLength: 254, pattern: "^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$" }, description: description + " Each entry is a plain email address such as user@example.com; the \"Name <address>\" form is not supported." });
+  // canceled: the caller canceled the call before anything was sent or a filter created.
+  const GMC_ERRORS = [...GM_WRITE_ERRORS, "canceled"];
+  const GMC_ADDRESSES = (description, least = 0) => ({ type: "array", minItems: least, maxItems: 100, items: { type: "string", maxLength: 254, pattern: "^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$" }, description: description + " Each entry is a plain email address such as user@example.com; the \"Name <address>\" form is not supported." });
   const GMC_ATTACHMENTS = description => ({
     type: "array", maxItems: 20,
     items: gmObject({
@@ -113,14 +115,14 @@
   const GMC_BODY = description => ({ type: "string", maxLength: 200000, description: description + " Plain text, not Markdown; line breaks are kept. When the HTML text is also given, Gmail's editor takes the HTML and derives the plain-text alternative from it." });
   const GMC_HTML_BODY = description => ({ type: "string", maxLength: 400000, description: description + " HTML (p, b, ul, li, h1, a, …); Gmail's editor cleans it the way it cleans pasted text. Every img is removed except those whose src is cid:attN naming an inline attachment." });
   const GMC_SIGNATURE = { type: "boolean", default: false, description: "True appends the signature Gmail's web interface has for this mailbox (the one Gmail inserts by itself, else the first in its Insert signature menu); signature_included says whether one was there to append. False, the default, sends without a signature, removing one Gmail inserted." };
-  const GMC_DRAFT_RESULT = gmResult(gmcPick(GM_DRAFT, ["id", "message_id", "thread_id", "subject", "snippet", "sender", "to_recipients", "cc_recipients", "bcc_recipients", "recipients_truncated", "date", "label_ids", "view_url"]), GM_DRAFT.required, GM_WRITE_ERRORS);
+  const GMC_DRAFT_RESULT = gmResult(gmcPick(GM_DRAFT, ["id", "message_id", "thread_id", "subject", "snippet", "sender", "to_recipients", "cc_recipients", "bcc_recipients", "recipients_truncated", "date", "label_ids", "view_url"]), GM_DRAFT.required, GMC_ERRORS);
   const GMC_SENT_RESULT = extra => gmResult({
     ...gmcPick(GM_MESSAGE, ["id", "thread_id", "subject", "snippet", "sender", "to_recipients", "cc_recipients", "bcc_recipients", "recipients_truncated", "date", "internal_date", "label_ids", "view_url", "address_display_names"]),
     signature_included: { type: "boolean", description: "Present only when include_signature was true: whether the message went out with a Gmail signature. False means this mailbox has no signature in Gmail's web interface." },
     ...extra
-  }, GM_MESSAGE.required, GM_WRITE_ERRORS);
-  const GMC_PAGE = "Runs on an open, signed-in Gmail tab (https://mail.google.com/) that shows a mailbox view with Gmail's English interface, by working Gmail's own controls in that tab: a compose box or the search-options form opens and closes there, and the tab's view may switch for a moment (for example to the conversation being answered) before it is put back; the page never reloads. Ids are resolved, and the result is confirmed, through the requests Gmail's own web app makes; the Gmail REST API is not called. Only one such call runs in a tab at a time, and it can take up to about 50 seconds: call it with a timeout of at least 60 seconds. account in the result is the mailbox it acted on.";
-  const GMC_IRREVERSIBLE = "Sending is irreversible: a sent message cannot be recalled by any tool here and reaches real people, so send only what the user asked for, to the addresses the user named. Send is pressed exactly once and never retried. status ok means Gmail's servers show the message as sent (Gmail's own short Undo option may still be on screen in the tab). outcome_unknown means Send was pressed but no result was seen in time: do not call again before checking Sent with search_threads (in:sent) and the draft with get_draft. Any other error means nothing was sent.";
+  }, GM_MESSAGE.required, GMC_ERRORS);
+  const GMC_PAGE = "Runs on an open, signed-in Gmail tab (https://mail.google.com/) that shows a mailbox view with Gmail's English interface, by working Gmail's own controls in that tab: a compose box or the search-options form opens and closes there, and the tab's view may switch for a moment (for example to the conversation being answered) before it is put back; the page never reloads. Ids are resolved, and the result is confirmed, through the requests Gmail's own web app makes; the Gmail REST API is not called. Only one such call runs in a tab at a time, and it can take up to about 50 seconds: call it with a timeout of at least 60 seconds. A call that is canceled stops at its next step: with canceled when nothing had been sent or created yet, with outcome_unknown when Gmail had already been asked to. account in the result is the mailbox it acted on.";
+  const GMC_IRREVERSIBLE = "Sending is irreversible: a sent message cannot be recalled by any tool here and reaches real people, so send only what the user asked for, to the addresses the user named. Send is pressed exactly once and never retried. status ok means Gmail's servers show the message as sent (Gmail's own short Undo option may still be on screen in the tab). outcome_unknown means Send was pressed but no result was seen in time: do not call again before checking Sent with search_threads (in:sent) and the draft with get_draft. Every other error, canceled included, means nothing was sent.";
   // @xwebmcp-end
   return [{
     kind: "page",
@@ -128,7 +130,7 @@
     tool: {
       name: "update_draft",
       title: "Update draft email",
-      description: "Change an existing draft of the signed-in Gmail mailbox, named by draft_id from list_drafts or create_draft, and return it as Gmail's servers then hold it; nothing is sent. Fields merge: to, cc, bcc and subject replace the draft's when given and non-empty and are kept when omitted or empty. The text is kept when body and html_body are both omitted or empty; otherwise the new text replaces everything the draft's editor holds except quoted mail of a reply or forward (a signature in the old text goes too, and a Drive file stays linked only if its link is in the new text). WARNING: attachments are not merged. Every file already uploaded to the draft is removed, and only the attachments given in this call are attached, so pass them again to keep them. The draft is opened in Gmail's compose box, edited and saved; outcome_unknown means it was not seen saved in full within the wait, and other errors after editing began say the draft may be partly changed: read it with get_draft before going on. A draft that answers a conversation is opened inside that conversation, which marks it read. Drafts in Trash are refused." + " " + GMC_PAGE,
+      description: "Change an existing draft of the signed-in Gmail mailbox, named by draft_id from list_drafts or create_draft, and return it as Gmail's servers then hold it; nothing is sent. Fields merge: to, cc, bcc and subject replace the draft's when given and non-empty and are kept when omitted or empty. The text is kept when body and html_body are both omitted or empty; otherwise the new text replaces everything the draft's editor holds except quoted mail of a reply or forward (a signature in the old text goes too, and a Drive file stays linked only if its link is in the new text). WARNING: attachments are not merged. Every file already uploaded to the draft is removed, as are the inline images of text that is kept, and only the attachments given in this call are attached, so pass them again to keep them. The draft is opened in Gmail's compose box, edited and saved; outcome_unknown means it was not seen saved in full within the wait, and other errors after editing began say the draft may be partly changed: read it with get_draft before going on. A draft that answers a conversation is opened inside that conversation, which marks it read. Drafts in Trash are refused." + " " + GMC_PAGE,
       inputSchema: gmObject({
         draft_id: { type: "string", pattern: "^(r-?[0-9]{1,20}|[0-9a-fA-F]{1,16})$", description: "The draft to change: its id from list_drafts or create_draft (for example r-1234567890123456789). The id of the draft's message is accepted too." },
         to: GMC_ADDRESSES("New primary recipients. Omitted or empty keeps the draft's."),
@@ -142,7 +144,7 @@
       outputSchema: GMC_DRAFT_RESULT,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false, untrustedContentHint: false }
     },
-    execute: async (input) => {
+    execute: async (input, context) => {
       // @xwebmcp-inline lib/google-gmail.js
       // Gmail web client shared by the mail.google.com page tools. Every request is one the Gmail web app itself makes
       // from this page (same-origin fetch with the page's own session); nothing here calls the Gmail REST API. The wire
@@ -881,15 +883,33 @@
 
       // --- waiting and input events ---------------------------------------------------------------------------------
       const gmuSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      // A call that its caller has canceled stops at the next step: before the control that cannot be taken back was
+      // pressed nothing of the kind happens any more; after it, the outcome is unknown.
+      const gmuCheck = run => {
+        if (!run.signal || !run.signal.aborted) return;
+        if (run.pressed) gmStop("outcome_unknown", "The call was canceled after Gmail had been asked to go ahead, so it is unknown whether that happened. Do not repeat the call blindly: check the mailbox first (search_threads with in:sent, list_drafts or list_filters).");
+        gmStop("canceled", "The call was canceled before Gmail was asked to send anything or to create a filter; neither was done.");
+      };
       // Polls probe until it returns something truthy; null when ms, or the call's whole time budget, runs out first.
+      // A probe that is still waiting for Gmail when the time is up is left behind, so no wait outlasts the budget.
       const gmuUntil = async (run, probe, ms, step = 150) => {
         const end = Math.min(Date.now() + ms, run.end);
         for (;;) {
-          const value = await probe();
+          gmuCheck(run);
+          const look = Promise.resolve().then(probe);
+          look.catch(() => {});
+          let timer = null;
+          const value = await Promise.race([look, new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, end - Date.now()), null); })]).finally(() => clearTimeout(timer));
           if (value) return value;
           if (Date.now() >= end) return null;
           await gmuSleep(step);
         }
+      };
+      // One read of Gmail's data that has to fit in what is left of the call's time (a request alone may take 45 s).
+      const gmuRead = async (run, read, nothing) => {
+        const answer = await gmuUntil(run, async () => ({ value: await read() }), GMU_BUDGET_MS);
+        if (!answer) gmStop("site_error", "Gmail did not answer within the time this call has. " + nothing);
+        return answer.value;
       };
       const gmuVisible = element => !!element && element.getBoundingClientRect().width > 0;
       // Gmail's menus ignore a release at the very point where the press that opened them happened, so every mouse event
@@ -909,10 +929,12 @@
       // The text of a dialog Gmail has put in front of the page, or "".
       const gmuDialogs = () => [...document.querySelectorAll("[role=\"alertdialog\"]")].filter(gmuVisible);
       const gmuDialogText = () => gmuDialogs().map(dialog => dialog.textContent.replace(/\s+/g, " ").trim().slice(0, 300)).filter(Boolean).join(" / ");
-      // Answers every such dialog with its Cancel button, never with anything that would go ahead. False when one stays.
+      // Answers every such dialog with its Cancel button, never with anything that would go ahead. True only when each
+      // one offered a Cancel, it was pressed, and the dialogs are gone.
       const gmuCancelDialogs = async run => {
-        for (const dialog of gmuDialogs()) { const cancel = [...dialog.querySelectorAll("button, [role=\"button\"]")].find(button => button.textContent.trim() === "Cancel"); if (cancel) cancel.click(); }
-        return !!await gmuUntil(run, () => !gmuDialogs().length, 2000);
+        let all = true;
+        for (const dialog of gmuDialogs()) { const cancel = [...dialog.querySelectorAll("button, [role=\"button\"]")].find(button => button.textContent.trim() === "Cancel"); if (cancel) cancel.click(); else all = false; }
+        return all && !!await gmuUntil(run, () => !gmuDialogs().length, 2000);
       };
 
       // --- input ----------------------------------------------------------------------------------------------------
@@ -925,12 +947,6 @@
           gmStop("invalid_input", key + " must be a list of at most 100 plain email addresses such as user@example.com; the \"Name <address>\" form is not supported.");
         }
         return value.filter((address, index) => value.findIndex(other => other.toLowerCase() === address.toLowerCase()) === index);
-      };
-      const gmuText = (input, key, max) => {
-        const value = input[key];
-        if (value === undefined) return "";
-        if (typeof value !== "string" || value.length > max) gmStop("invalid_input", key + " must be a string of at most " + max + " characters.");
-        return value;
       };
       // Attachments arrive base64-encoded inside the tool call, whose whole payload is limited to 1 MiB, so their combined
       // decoded size is capped well under that. Everything is decoded here, before the page is touched.
@@ -984,16 +1000,20 @@
       };
 
       // --- one call at a time ---------------------------------------------------------------------------------------
+      // A call's clock starts when the tool is entered: everything it does, resolving ids included, has to fit in one
+      // budget, and its caller's cancel signal is honoured throughout.
+      const gmuCall = context => ({ end: Date.now() + GMU_BUDGET_MS, signal: (context && context.signal) || null });
       // These tools share the tab's one compose surface and its view, so a second call waits its turn by failing fast.
-      // A run carries the call's deadline, the view the tab showed when it started, and whether the control that cannot
-      // be taken back (Send, or the final "Create filter") has been pressed: from then on a failure this code did not
-      // foresee leaves the outcome unknown, and is reported as that rather than as a plain error.
-      const gmuRun = async work => {
+      // A run carries the call's deadline and signal, the view the tab showed when it started, and whether the control
+      // that cannot be taken back (Send, or the final "Create filter") has been pressed: from then on a failure this code
+      // did not foresee leaves the outcome unknown, and is reported as that rather than as a plain error.
+      const gmuRun = async (call, work) => {
         const key = Symbol.for("xwebmcp.gmail.ui");
         if (window[key] > Date.now() - 120000) gmStop("site_error", "Another compose or filter tool call is still running in this Gmail tab. Wait for it to finish, then call again. This call did nothing.");
         window[key] = Date.now();
-        const run = { end: Date.now() + GMU_BUDGET_MS, view: location.hash, pressed: false };
+        const run = { end: call.end, signal: call.signal, view: location.hash, pressed: false };
         try {
+          gmuCheck(run);
           return await work(run);
         } catch (error) {
           if (run.pressed && !(error && error.kind)) gmStop("outcome_unknown", "The tool failed unexpectedly after Gmail had been asked to go ahead (" + String((error && error.message) || error).slice(0, 150) + "), so it is unknown whether that happened. Do not repeat the call blindly: check the mailbox first (search_threads with in:sent, list_drafts or list_filters).");
@@ -1002,8 +1022,10 @@
           window[key] = 0;
         }
       };
-      // Send and "Create filter" are pressed only on a page without a dialog in the way and with time left to see the result.
+      // Send and "Create filter" are pressed only when the call has not been canceled, no dialog is in the way and there
+      // is time left to see the result.
       const gmuReadyToPress = (run, nothing) => {
+        gmuCheck(run);
         const dialog = gmuDialogText();
         if (dialog) gmStop("site_error", "Gmail is showing a dialog (\"" + dialog + "\") that has to be dealt with in the tab first. " + nothing);
         if (run.end - Date.now() < 8000) gmStop("site_error", "Preparing this in Gmail took so long that too little of the call's time was left to confirm the result. " + nothing + " Call again.");
@@ -1106,16 +1128,18 @@
       // A recipient field sits in a row with one chip per recipient already entered; a chip states its address.
       const gmuChips = field => { const row = field.closest("[role=\"listbox\"]"); return row ? [...row.querySelectorAll("div[role=\"option\"]")] : []; };
       const gmuChipAddress = chip => (chip.getAttribute("data-hovercard-id") || "").toLowerCase();
-      // Replaces one recipient row with exactly these addresses. They are pasted, which Gmail turns into chips as written;
+      // Replaces one recipient row with exactly these addresses (none empties it). They are pasted, which Gmail turns into chips as written;
       // typing them and pressing Enter would instead take whatever contact Gmail's suggestions put first. The row is then
       // read back, and anything but the requested addresses stops the call.
       const gmuSetRecipients = async (run, compose, kind, addresses) => {
         let field = gmuRecipientField(compose, kind);
-        if (!field && kind !== "to") {
+        if (!field && kind !== "to" && addresses.length) {
           const link = compose.root.querySelector("span[role=\"link\"][aria-label^=\"Add " + (kind === "cc" ? "Cc" : "Bcc") + "\"]");
           if (link) link.click();
           field = await gmuUntil(run, () => gmuRecipientField(compose, kind), 3000);
         }
+        // A row that is not there holds nobody, which is what an empty list asks for.
+        if (!field && !addresses.length) return;
         if (!field) gmStop("site_error", "Gmail's compose box has no " + kind + " field in this tab; the site may have changed.");
         for (let chips = gmuChips(field); chips.length; chips = gmuChips(field)) {
           const remove = chips[0].querySelector("[aria-label=\"Press delete to remove this chip\"]");
@@ -1124,10 +1148,12 @@
         }
         if (field.value) gmuType(field, "", false);
         const wanted = JSON.stringify(addresses.map(address => address.toLowerCase())), shown = () => JSON.stringify(gmuChips(field).map(gmuChipAddress));
-        field.focus();
-        const data = new DataTransfer();
-        data.setData("text/plain", addresses.join(", "));
-        field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        if (addresses.length) {
+          field.focus();
+          const data = new DataTransfer();
+          data.setData("text/plain", addresses.join(", "));
+          field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        }
         if (!await gmuUntil(run, () => shown() === wanted, 4000) || field.value) gmStop("site_error", "After entering them, Gmail's " + kind + " field does not show exactly the requested recipients.");
       };
       // Gmail folds the recipient rows of a draft it reopens into one summary line, which unfolds when it takes focus.
@@ -1139,11 +1165,11 @@
           if (await gmuUntil(run, () => gmuVisible(to), 800)) break;
         }
       };
-      // Removes everything inside node except the parts matching keep (and what holds them).
+      // Removes everything inside node except the parts matching keep (and what holds them); everything when keep is "".
       const gmuStrip = (node, keep) => {
         for (const child of [...node.childNodes]) {
-          if (child.nodeType === 1 && child.matches(keep)) continue;
-          if (child.nodeType === 1 && child.querySelector(keep)) gmuStrip(child, keep);
+          if (keep && child.nodeType === 1 && child.matches(keep)) continue;
+          if (keep && child.nodeType === 1 && child.querySelector(keep)) gmuStrip(child, keep);
           else child.remove();
         }
       };
@@ -1184,37 +1210,63 @@
       };
       // Makes an open compose box hold what the call asks for. spec: to, cc, bcc (address lists; null leaves the row as
       // Gmail filled it), subject (null leaves it), content (from gmuContent; null leaves the text; new text replaces
-      // everything in the editor except quoted mail and a signature that was asked for), signature (true: make sure
-      // Gmail's signature is there; false: remove it; null: no say), replace_files (remove the uploaded attachments
-      // first) and files. Returns whether the box ends up with a Gmail signature.
+      // everything in the editor except quoted mail and a signature that was asked for), quote (false: take the quoted
+      // original out of a reply), signature (true: make sure Gmail's signature is there; false: remove it; null: no say),
+      // replace_files (remove the uploaded attachments, and inline images of text that is kept, first) and files.
+      // Returns whether the box ends up with a Gmail signature.
       const gmuFill = async (run, compose, spec) => {
         await gmuUnfold(run, compose);
         for (const kind of Object.keys(GMU_FIELDS)) if (spec[kind]) await gmuSetRecipients(run, compose, kind, spec[kind]);
+        // The rows as they now stand are the recipients of this message: Send is pressed only if they still stand so.
+        compose.rows = JSON.stringify(gmuRows(compose));
+        gmuCheck(run);
         const subject = compose.root.querySelector("input[name=\"subjectbox\"]");
         if (spec.subject !== null) {
           if (!subject) gmStop("site_error", "Gmail's compose box has no subject field in this tab; the site may have changed.");
           gmuType(subject, spec.subject);
         }
         const body = compose.root.querySelector(GMU_BODY);
+        // Parts taken out of the editor by hand (Gmail is told with an input event, as it is told of typing), and how
+        // many changes to text, files and images were made in all.
+        const removed = parts => { for (const part of parts) part.remove(); return parts.length; };
+        let edited = 0;
         if (spec.replace_files) {
           for (let chips = gmuUploaded(compose); chips.length; chips = gmuUploaded(compose)) {
             const remove = chips[0].querySelector("[role=\"button\"][aria-label=\"Remove attachment\"]");
             if (remove) gmuPress(remove);
             if (!remove || !await gmuUntil(run, () => gmuUploaded(compose).length < chips.length, 3000)) gmStop("site_error", "Gmail did not remove an attachment the draft already had.");
+            edited++;
           }
+          // An inline image is an attachment too: text that is kept loses the ones it shows (quoted mail keeps its own).
+          if (!spec.content) edited += removed(gmuInlineImages(body).filter(image => !image.closest(GMU_QUOTE)));
         }
-        if (spec.signature === false) for (const part of [...body.querySelectorAll(GMU_SIGNATURE)]) part.remove();
+        if (spec.quote === false) {
+          // Gmail keeps the quoted original of a reply folded away outside the editor until "Show trimmed content" is
+          // pressed; once it is in the editor it can be taken out like any other text.
+          const folded = () => { const field = compose.id.closest("form").querySelector("input[name=\"uet\"]"); return !!field && !!field.value; };
+          const show = folded() ? compose.root.querySelector("[aria-label=\"Show trimmed content\"]") : null;
+          if (show) show.click();
+          if (!await gmuUntil(run, () => !folded(), 3000)) gmStop("site_error", "Gmail's reply box did not give up the quoted original, which this message must not carry.");
+          edited += removed([...body.querySelectorAll(GMU_QUOTE)]);
+          compose.unquoted = () => !folded() && !body.querySelector(GMU_QUOTE);
+        }
+        if (spec.signature === false) edited += removed([...body.querySelectorAll(GMU_SIGNATURE)]);
         const signed = spec.signature === true ? !!body.querySelector(".gmail_signature") || await gmuInsertSignature(run, compose) : !!body.querySelector(".gmail_signature");
+        gmuCheck(run);
         if (spec.content) {
-          gmuStrip(body, spec.signature === true ? GMU_QUOTE + ", " + GMU_SIGNATURE : GMU_QUOTE);
+          gmuStrip(body, [...(spec.quote === false ? [] : [GMU_QUOTE]), ...(spec.signature === true ? [GMU_SIGNATURE] : [])].join(", "));
           gmuPaste(body, spec.content);
+          edited++;
           const images = () => [...body.querySelectorAll("img")].map(image => [image.getAttribute("src") || "", image.getAttribute("data-surl") || ""]);
           if (spec.content.images && !await gmuUntil(run, () => images().every(([source]) => !/^data:/i.test(source)) && images().filter(([, stored]) => /^cid:/i.test(stored)).length >= spec.content.images, 30000, 250)) {
             gmStop("site_error", "Gmail's editor did not finish taking the inline images.");
           }
-        } else if (spec.signature === false) {
+        } else if (edited) {
           body.dispatchEvent(new InputEvent("input", { bubbles: true }));
         }
+        // Text, files or images that were put in or taken out: the draft Gmail then saves is a new version, even when it
+        // lists the same names and words as the one before.
+        compose.changed = edited > 0 || spec.files.length > 0;
         if (spec.files.length) {
           const picker = compose.root.querySelector("input[type=\"file\"][name=\"Filedata\"]");
           if (!picker) gmStop("site_error", "Gmail's compose box has no attachment field in this tab; the site may have changed.");
@@ -1233,113 +1285,139 @@
       const gmuLetters = text => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
       // The text of a node without the hints Gmail draws into an empty editor (they are not editable and never saved).
       const gmuOwnText = node => [...node.childNodes].map(child => (child.nodeType === 3 ? child.textContent : child.nodeType === 1 && child.getAttribute("contenteditable") !== "false" ? gmuOwnText(child) : "")).join(" ");
+      // The inline images the editor holds; Gmail's servers list each as one more attachment of the message.
+      const gmuInlineImages = body => [...body.querySelectorAll("img")].filter(image => /^cid:/i.test(image.getAttribute("data-surl") || ""));
+      // The three recipient rows as the addresses their chips state ("" for a chip that states none).
+      const gmuRows = compose => Object.keys(GMU_FIELDS).map(kind => { const field = gmuRecipientField(compose, kind); return field ? gmuChips(field).map(gmuChipAddress) : []; });
       const gmuState = compose => {
-        const state = { loose: false, subject: (compose.root.querySelector("input[name=\"subjectbox\"]") || { value: "" }).value.trim() };
-        for (const kind of Object.keys(GMU_FIELDS)) {
-          const field = gmuRecipientField(compose, kind);
-          state[kind] = field ? gmuChips(field).map(gmuChipAddress) : [];
+        const body = compose.root.querySelector(GMU_BODY), [to, cc, bcc] = gmuRows(compose);
+        return {
+          to, cc, bcc, subject: (compose.root.querySelector("input[name=\"subjectbox\"]") || { value: "" }).value.trim(), text: gmuLetters(gmuOwnText(body)),
           // Text left in a field, or a chip that states no address, is a recipient this code cannot name.
-          if (state[kind].includes("") || (field && field.value.trim())) state.loose = true;
-        }
-        state.text = gmuLetters(gmuOwnText(compose.root.querySelector(GMU_BODY)));
-        state.files = gmuUploaded(compose).map(chip => (/^Attachment: (.*)\. Press enter/.exec(chip.getAttribute("aria-label")) || [null, ""])[1]);
-        return state;
+          loose: [to, cc, bcc].some(row => row.includes("")) || Object.keys(GMU_FIELDS).some(kind => { const field = gmuRecipientField(compose, kind); return !!field && !!field.value.trim(); }),
+          files: gmuUploaded(compose).map(chip => (/^Attachment: (.*)\. Press enter/.exec(chip.getAttribute("aria-label")) || [null, ""])[1]), inline: gmuInlineImages(body).length
+        };
       };
+      // The recipients and subject of a box, to tell whether filling it changed them.
+      const gmuPrint = compose => { const state = gmuState(compose); return JSON.stringify([state.to, state.cc, state.bcc, state.subject]); };
       // Gmail's own record of the message a compose box saves to, or null when it has none (yet).
       const gmuStored = async (session, compose) => {
         const thread = (await gmFetchThreads(session, [compose.thread_ref])).get(compose.thread_ref);
         const message = thread ? thread.messages.find(candidate => candidate.sync_id === compose.draft_ref) : null;
         return message ? { thread, message } : null;
       };
+      const gmuSameAddresses = (people, wanted) => JSON.stringify(people.map(person => person.email.toLowerCase()).sort()) === JSON.stringify([...wanted].sort());
+      // Whether a stored message is what the box holds: the same recipients and subject, text that begins with the
+      // box's text (a reply's folded quote follows it), and exactly the box's files plus one attachment per inline image.
       const gmuHolds = (message, state) => {
-        const same = (people, wanted) => JSON.stringify(people.map(person => person.email.toLowerCase()).sort()) === JSON.stringify([...wanted].sort());
         const text = gmuLetters(gmDecodeEntities(String(message.html || "").replace(/<[^>]*>/g, " ")));
-        return same(message.to, state.to) && same(message.cc, state.cc) && same(message.bcc, state.bcc) && String(message.subject || "").trim() === state.subject
-          && text.includes(state.text) && state.files.every(name => message.attachments.some(file => file.filename === name));
+        const others = message.attachments.map(file => file.filename);
+        const listed = state.files.every(name => { const at = others.indexOf(name); if (at >= 0) others.splice(at, 1); return at >= 0; });
+        return gmuSameAddresses(message.to, state.to) && gmuSameAddresses(message.cc, state.cc) && gmuSameAddresses(message.bcc, state.bcc) && String(message.subject || "").trim() === state.subject
+          && text.startsWith(state.text) && listed && others.length === state.inline;
       };
       const GMU_LOOSE = "Gmail's compose box holds recipient text that is not a plain address chip, so who would receive the message cannot be told.";
-      // Waits until Gmail's servers show a draft with exactly what the box holds, then closes a compose window with its
-      // "Save & close" button. Gmail saves a changed box by itself within a second or two; the button is pressed only
-      // after that has had time to happen, because pressed at once it closes a new window before Gmail has noticed the
-      // changes and nothing is kept. Pressed later it also makes Gmail save a change it had not saved by itself.
-      const gmuKeepDraft = async (run, session, compose) => {
+      // Waits until Gmail's servers show a draft with exactly what the box holds, closes a compose window with its "Save
+      // & close" button, and reads the draft once more: the record returned is the one stored after the window closed.
+      // Gmail saves a changed box by itself within a second or two; the button is pressed only after that has had time
+      // to happen, because pressed at once it closes a new window before Gmail has noticed the changes and nothing is
+      // kept. Pressed later it also makes Gmail save a change it had not saved by itself. When filling the box changed
+      // it, only a version of the draft saved since then counts (Gmail gives every save a new message id): the version
+      // from before, which may hold much the same, proves nothing.
+      const gmuKeepDraft = async (run, session, compose, earlier) => {
         const state = gmuState(compose);
         if (state.loose) gmStop("site_error", GMU_LOOSE);
         const stored = async () => {
           let found = null;
           try { found = await gmuStored(session, compose); } catch { return null; }
-          return found && gmIsDraft(found.message) && gmuHolds(found.message, state) ? found : null;
+          return found && gmIsDraft(found.message) && found.message.id !== earlier && gmuHolds(found.message, state) ? found : null;
         };
         const close = compose.root.querySelector("button[aria-label=\"Save & close\"]");
         let saved = await gmuUntil(run, stored, close ? 2500 : 20000, 400);
-        if (close) close.click();
-        if (!saved && close) saved = await gmuUntil(run, stored, 17000, 500);
+        if (close) { close.click(); saved = await gmuUntil(run, stored, 17000, 500); }
         if (!saved) gmStop("outcome_unknown", "Gmail was asked to save draft " + compose.draft_id + ", but its servers did not show it with this content within the wait: it may still be saving, or hold only part of the change. Read it with get_draft before doing anything else with it.");
         return saved;
       };
       // Presses Send once and waits until Gmail's servers show the message as sent. Gmail asks some questions (an empty
       // message, an attachment the text mentions but that is missing) through window.confirm, which would hold the page
       // until somebody answers; while the send is watched such a question is answered Cancel and reported, so a message
-      // is never sent on a question nobody saw. Never pressed twice: without a confirmed result the outcome is unknown.
-      const gmuSend = async (run, session, compose) => {
-        const state = gmuState(compose);
+      // is never sent on a question nobody saw. Never pressed twice. "Nothing was sent" is only said when this code
+      // itself answered Cancel, the box is still open and Gmail's servers still show a draft; in every other case
+      // without a confirmed result the outcome is unknown and the box is left as it is. draft is Gmail's record of an
+      // existing draft that is sent as it is.
+      const gmuSend = async (run, session, compose, draft) => {
+        const state = gmuState(compose), rows = JSON.stringify([state.to, state.cc, state.bcc]);
         if (state.loose) gmStop("site_error", GMU_LOOSE);
         if (!(state.to.length + state.cc.length + state.bcc.length)) gmStop("invalid_input", "The message has no recipient. Nothing was sent.");
+        if (rows !== compose.rows) gmStop("site_error", "The recipients in Gmail's compose box changed while the message was being prepared. Nothing was sent.");
+        if (draft && !(gmuSameAddresses(draft.to, state.to) && gmuSameAddresses(draft.cc, state.cc) && gmuSameAddresses(draft.bcc, state.bcc))) {
+          gmStop("site_error", "The window Gmail has open on this draft shows other recipients than the stored draft (it may hold changes that are not saved). Nothing was sent.");
+        }
+        if (compose.unquoted && !compose.unquoted()) gmStop("site_error", "Gmail's reply box holds the quoted original again, which this message must not carry. Nothing was sent.");
         if (!state.subject && !state.text) gmStop("invalid_input", "The message has neither a subject nor text, which Gmail only sends after asking for confirmation. Give it a subject or a body. Nothing was sent.");
         if (gmuUploading(compose)) gmStop("site_error", "An attachment was still uploading. Nothing was sent.");
         const button = compose.root.querySelector(GMU_SEND);
         if (!button) gmStop("site_error", "Gmail's compose box has no Send button in this tab; the site may have changed. Nothing was sent.");
         gmuReadyToPress(run, "Nothing was sent.");
-        const delivered = async () => {
-          let stored = null;
-          try { stored = await gmuStored(session, compose); } catch { return null; }
-          return stored && gmHas(stored.message, "^f") && !gmIsDraft(stored.message) ? stored : null;
-        };
-        const asked = [], native = { confirm: window.confirm, alert: window.alert };
-        window.confirm = message => { asked.push(String(message)); return false; };
-        window.alert = message => { asked.push(String(message)); };
+        const record = async () => { try { return await gmuStored(session, compose); } catch { return null; } };
+        const isSent = found => !!found && gmHas(found.message, "^f") && !gmIsDraft(found.message);
+        const said = [], native = { confirm: window.confirm, alert: window.alert };
+        let declined = false;
+        window.confirm = message => { said.push(String(message)); declined = true; return false; };
+        window.alert = message => { said.push(String(message)); };
         let sent = null;
         try {
           button.click();
           sent = await gmuUntil(run, async () => {
-            if (asked.length) return { asked: asked.join(" / ") };
             const dialog = compose.id.isConnected ? gmuDialogText() : "";
-            return dialog ? { asked: dialog } : delivered();
+            if (dialog) said.push(dialog);
+            if (said.length) return { said: said.join(" / ") };
+            const found = await record();
+            return isSent(found) ? found : null;
           }, 25000, 400);
         } finally {
           window.confirm = native.confirm;
           window.alert = native.alert;
         }
-        if (sent && sent.asked) {
-          // A question in a dialog of Gmail's own is answered Cancel as well; one that offers no Cancel is left for the
-          // user. Gmail stops a send to ask, so the box is still an unsent draft: unless its servers say otherwise.
-          const open = !!gmuDialogText() && !await gmuCancelDialogs(run);
-          const after = await delivered();
-          if (after) return after;
-          gmStop("site_error", "Gmail did not send the message. It said: \"" + sent.asked.slice(0, 300) + "\"" + (open ? " (its dialog is still open in the tab)" : " (a question was answered Cancel)") + ". Nothing was sent.");
+        if (sent && sent.said) {
+          if (gmuDialogText() && await gmuCancelDialogs(run)) declined = true;
+          const found = await gmuUntil(run, record, 3000, 400);
+          if (isSent(found)) return found;
+          if (declined && !gmuDialogText() && compose.id.isConnected && found && gmIsDraft(found.message) && !gmHas(found.message, "^f")) {
+            gmStop("site_error", "Gmail did not send the message. It asked: \"" + sent.said.slice(0, 300) + "\", which was answered Cancel; the message is still a draft. Nothing was sent.");
+          }
+          gmStop("outcome_unknown", "Send was pressed once and Gmail then said: \"" + sent.said.slice(0, 300) + "\". Its servers do not show the message as sent, but that it was not sent could not be established either. Do not send it again blindly: look at the tab, in Sent (search_threads with in:sent) and at the draft (get_draft " + compose.draft_id + ") first.");
         }
         if (!sent) gmStop("outcome_unknown", "Send was pressed once, but Gmail's servers did not show the message as sent within the wait. It may have been sent, may still be sending, or may be waiting in an open compose box. Do not send it again blindly: look in Sent (search_threads with in:sent) and at the draft (get_draft " + compose.draft_id + ") first.");
         return sent;
       };
-      // One whole compose call: open the box the plan names (an existing draft, a reply or forward of a message, or a
-      // blank window), fill it, then save it as a draft or send it, and put the tab back on the view it showed. A box this
-      // call opened is discarded when the call fails before sending; an existing draft is closed as it then is.
-      const gmuDeliver = (session, plan) => gmuRun(async run => {
+      // One whole compose call. plan.find reads the mail the call is about (the draft to open when plan.existing, else
+      // the message to answer; null for a new message); the box is then opened and filled, and saved as a draft or sent,
+      // and the tab is put back on the view it showed. A box this call opened is discarded when the call fails without
+      // having sent; an existing draft is closed as it then is. The result is Gmail's record of the draft or sent
+      // message, with found (what plan.find read) and signed (whether it carries a Gmail signature).
+      const gmuDeliver = (call, session, plan) => gmuRun(call, async run => {
         let compose = null;
         try {
-          compose = plan.draft ? await gmuOpenDraft(run, session, plan.draft) : plan.target ? await gmuOpenResponse(run, session, plan.target, plan.mode) : await gmuOpenBlank(run);
+          const found = plan.find ? await gmuRead(run, plan.find, "Nothing was sent or changed.") : null;
+          compose = plan.existing ? await gmuOpenDraft(run, session, found) : found ? await gmuOpenResponse(run, session, found, plan.mode) : await gmuOpenBlank(run);
+          // A window Gmail has just opened on a draft fills in a moment; what it then holds is what the draft was.
+          if (plan.existing) await gmuUntil(run, () => gmuHolds(found.message, gmuState(compose)), 3000);
+          const before = gmuPrint(compose);
           const signed = await gmuFill(run, compose, plan);
-          const result = plan.send ? await gmuSend(run, session, compose) : await gmuKeepDraft(run, session, compose);
+          const result = plan.send ? await gmuSend(run, session, compose, plan.existing ? found.message : null)
+            : await gmuKeepDraft(run, session, compose, plan.existing && (compose.changed || gmuPrint(compose) !== before) ? found.message.id : null);
           gmuRestore(run);
-          return { ...result, signed };
+          return { ...result, found, signed };
         } catch (error) {
           // Nothing is tidied away while the outcome is unknown: the box, or the draft, is what tells what happened.
           if (error && error.kind ? error.kind !== "outcome_unknown" : !run.pressed) {
             if (compose && compose.id.isConnected) {
-              const close = plan.draft ? compose.root.querySelector("button[aria-label=\"Save & close\"]") : null;
+              const close = plan.existing ? compose.root.querySelector("button[aria-label=\"Save & close\"]") : null;
               if (close) close.click();
-              const gone = plan.draft || await gmuDiscard(run, compose);
-              if (error && error.kind) error.message += plan.draft ? (plan.edits ? " The draft may have been left partly changed: read it with get_draft." : "") : gone ? " The compose box this call opened was discarded." : " A draft (" + compose.draft_id + ") may have been left behind: check list_drafts.";
+              // Tidying up is not part of what a canceled or timed-out call may no longer do: it gets a moment of its own.
+              const gone = plan.existing || await gmuDiscard({ ...run, signal: null, end: Date.now() + 4000 }, compose);
+              if (error && error.kind) error.message += plan.existing ? (plan.edits ? " The draft may have been left partly changed: read it with get_draft." : "") : gone ? " The compose box this call opened was discarded." : " A draft (" + compose.draft_id + ") may have been left behind: check list_drafts.";
             }
             gmuRestore(run);
           }
@@ -1464,10 +1542,10 @@
       // panel; pressing its "Create filter" moves the tab to #create-filter/<criteria>, which states the criteria Gmail
       // understood and is checked against the request before step 2, the actions, is touched. The filter is confirmed
       // from the mailbox's own filter list, where it appears with the id Gmail gave it.
-      const gmuCreateFilter = (session, plan) => gmuRun(async run => {
+      const gmuCreateFilter = (call, session, plan) => gmuRun(call, async run => {
         try {
           const stop = (kind, message) => gmStop(kind, message + GMU_FILTER_UNTOUCHED);
-          const before = await gmSnapshot(session);
+          const before = await gmuRead(run, () => gmSnapshot(session), "No filter was created.");
           const label = plan.label ? gmUserLabels(before).find(record => record[0] === plan.label) : null;
           if (plan.label && !label) gmStop("not_found", "This mailbox has no label with id " + gmLabelToApi(plan.label) + ". Use a label_id from list_labels." + GMU_FILTER_UNTOUCHED);
           const known = new Set(before.filters.map(record => record[0]));
@@ -1512,13 +1590,20 @@
           gmuReadyToPress(run, "No filter was created.");
           form.button.click();
           // The filter this call created, read from the mailbox's filter list: null when it is not there, undefined when
-          // the list could not be read.
+          // the list could not be read. It is the one filter that was not there before and that stores what was asked
+          // for: the criteria fields, the size condition as Gmail words it, and the actions whose stored form is known
+          // (mark as read, star, the label, never important). A new filter that differs is somebody else's.
+          const sized = plan.size === null ? null : new RegExp("(?:^|\\s)" + (plan.larger ? "larger" : "smaller") + ":" + plan.size + "(?:\\s|$)");
+          const mine = record => {
+            const c = Array.isArray(record[2]) ? record[2] : [];
+            return [plan.from, plan.to, plan.subject, plan.has, plan.hasnot].every((value, index) => (c[index] || "") === value) && (c[5] === 1) === plan.attach && (!sized || sized.test(String(record[1] || "")))
+              && (record[3] === 1) === plan.checks.includes("Mark as read") && (record[4] === 1) === plan.checks.includes("Star it") && (record[5] || null) === plan.label && (record[11] === 2) === plan.checks.includes("Never mark it as important");
+          };
           const listed = async () => {
             let now = null;
             try { now = await gmSnapshot(session); } catch { return undefined; }
-            const fresh = now.filters.filter(record => !known.has(record[0]));
-            const mine = fresh.filter(record => { const c = Array.isArray(record[2]) ? record[2] : []; return [plan.from, plan.to, plan.subject, plan.has, plan.hasnot].every((value, index) => (c[index] || "") === value) && (c[5] === 1) === plan.attach; });
-            return mine.length === 1 ? mine[0] : fresh.length === 1 ? fresh[0] : null;
+            const fresh = now.filters.filter(record => !known.has(record[0]) && mine(record));
+            return fresh.length === 1 ? fresh[0] : null;
           };
           let dialog = "";
           let created = await gmuUntil(run, async () => (dialog = gmuDialogText()) || await listed(), 20000, 600);
@@ -1543,12 +1628,13 @@
       });
       // @xwebmcp-end
       try {
+        const call = gmuCall(context);
         const args = gmInput(input, { draft_id: { type: "draft_id", required: true }, to: { type: "list" }, cc: { type: "list" }, bcc: { type: "list" }, subject: { type: "string", max: 998 }, body: { type: "string", max: 200000 }, html_body: { type: "string", max: 400000 }, attachments: { type: "list" } });
         const to = gmuAddresses(input, "to"), cc = gmuAddresses(input, "cc"), bcc = gmuAddresses(input, "bcc"), files = gmuAttachments(input);
         const content = gmuContent(args.body || "", args.html_body || "", files);
         const session = gmSession();
-        const draft = await gmuDraftById(session, args.draft_id);
-        const saved = await gmuDeliver(session, { draft, edits: true, send: false, to: to.length ? to : null, cc: cc.length ? cc : null, bcc: bcc.length ? bcc : null, subject: args.subject || null, content, signature: null, replace_files: true, files: files.filter(file => !file.shown) });
+        const saved = await gmuDeliver(call, session, { find: () => gmuDraftById(session, args.draft_id), existing: true, edits: true, send: false,
+          to: to.length ? to : null, cc: cc.length ? cc : null, bcc: bcc.length ? bcc : null, subject: args.subject || null, content, signature: null, replace_files: true, files: files.filter(file => !file.shown) });
         return { status: "ok", account: session.account, ...gmDraftOut(session, saved.message, "minimal") };
       } catch (error) {
         return gmFailure(error);

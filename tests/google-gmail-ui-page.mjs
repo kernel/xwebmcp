@@ -9,7 +9,8 @@ import { ACCOUNT, hex, message, thread } from "./google-gmail-page.mjs";
 // --- virtual time ---------------------------------------------------------------------------------------------
 export class Clock {
   constructor() { this.now = 1790000100000; this.queue = []; this.pumping = false; }
-  setTimeout(fn, ms = 0) { this.queue.push({ at: this.now + Math.max(0, ms), fn }); this.pump(); }
+  setTimeout(fn, ms = 0, ...args) { const timer = { at: this.now + Math.max(0, ms), fn: () => fn(...args) }; this.queue.push(timer); this.pump(); return timer; }
+  clearTimeout(timer) { this.queue = this.queue.filter(queued => queued !== timer); }
   pump() {
     if (this.pumping) return;
     this.pumping = true;
@@ -137,8 +138,11 @@ export class FakeGmail {
       completesTo: {}, strayRecipientText: false, pasteHandled: true, inlineUploads: true,
       uploadDelay: 300, uploadRefused: null, uploadStalls: false,
       sendWorks: true, sendDelay: 0, sendDialog: null, sendIgnored: false,
-      expandOnlyLast: true, offersReply: true, answersOther: false, opensCompose: true,
-      filterWorks: true, filterDelay: 0, verifyOnCategory: false, staleCriteria: null, extraCriterion: null, alsoApplyTicked: false, sizeKeepsUnit: false,
+      expandOnlyLast: true, offersReply: true, answersOther: false, opensCompose: true, unfoldsQuote: true,
+      filterWorks: true, filterDelay: 0, verifyOnCategory: false, storesOther: null,
+      // Called as on(event, compose) when the page takes a paste into the editor ("paste"), starts an upload
+      // ("upload"), is asked to send ("send") or stores a filter ("filter").
+      on: () => {}, hangsReads: false, staleCriteria: null, extraCriterion: null, alsoApplyTicked: false, sizeKeepsUnit: false,
       ...knobs
     };
     this.composeSerial = 0; this.draftSerial = 9100000000000000000n; this.decimal = 500000; this.cidSerial = 0;
@@ -165,13 +169,16 @@ export class FakeGmail {
     context.document = this.document;
     // Every call in this tab sees the same window, as calls in one real tab do.
     this.window = context.window = this.window || context.window;
+    // Requests to Gmail that never come back.
+    const fetch = context.fetch;
+    context.fetch = (...args) => (this.knobs.hangsReads ? new Promise(() => {}) : fetch(...args));
     context.window.getSelection = () => this.selection;
     context.window.confirm = message => { this.nativeConfirms.push(String(message)); return true; };
     context.window.alert = message => { this.nativeConfirms.push(String(message)); };
     Object.defineProperty(context.location, "hash", { get: () => gmail.hash, set: value => gmail.setHash(String(value)), configurable: true });
     Object.assign(context, {
       MouseEvent: FakeEvent, KeyboardEvent: FakeEvent, InputEvent: FakeEvent, ClipboardEvent: FakeEvent, Event: FakeEvent, DataTransfer: FakeDataTransfer, File: FakeFile,
-      URLSearchParams, atob, setTimeout: (fn, ms) => clock.setTimeout(fn, ms),
+      URLSearchParams, atob, setTimeout: (fn, ms, ...args) => clock.setTimeout(fn, ms, ...args), clearTimeout: timer => clock.clearTimeout(timer),
       Date: class extends Date { constructor(...args) { if (args.length) super(...args); else super(clock.now); } static now() { return clock.now; } }
     });
   }
@@ -255,7 +262,8 @@ export class FakeGmail {
       if (this.knobs.autosave && bodyChanged) this.later(this.knobs.saveDelay, () => { if (!compose.closed) this.save(compose); });
     };
     const hidden = (name, value) => { const field = h("input", { type: "hidden", name }); field.value = value; return field; };
-    const form = h("form", {}, hidden("composeid", compose.id), hidden("draft", "#" + compose.draftRef), hidden("rt", "#" + compose.threadRef), hidden("rm", answers ? "#" + answers.sync_id : ""), hidden("uet", compose.quote));
+    const trimmed = hidden("uet", compose.quote);
+    const form = h("form", {}, hidden("composeid", compose.id), hidden("draft", "#" + compose.draftRef), hidden("rt", "#" + compose.threadRef), hidden("rm", answers ? "#" + answers.sync_id : ""), trimmed);
     const rows = {};
     const addChip = (kind, address) => {
       const chip = h("div", { role: "option", ...(address === null ? {} : { "data-hovercard-id": this.knobs.completesTo[address] || address }) });
@@ -318,6 +326,7 @@ export class FakeGmail {
       event.preventDefault();
       const html = event.clipboardData.getData("text/html"), plain = event.clipboardData.getData("text/plain");
       compose.pasted.push({ html, plain });
+      this.knobs.on("paste", compose);
       // The text lands where the caret is: in the line the selection names when that line is in this editor.
       const range = this.selection.range, line = range && range.node && editor.contains(range.node) && range.node !== editor ? range.node : editor.appendChild(h("div", {}));
       line.empty();
@@ -343,6 +352,7 @@ export class FakeGmail {
     };
     for (const file of (draft ? draft.attachments : answers && mode === "forward" ? answers.attachments : []) || []) addFile(file.filename);
     const picker = h("input", { type: "file", name: "Filedata" }).on("change", () => {
+      this.knobs.on("upload", compose);
       for (const file of picker.files) {
         compose.uploaded = (compose.uploaded || []).concat([{ name: file.name, type: file.type, size: file.size }]);
         if (this.knobs.uploadRefused) { this.dialog(this.knobs.uploadRefused, ["OK"]); continue; }
@@ -358,7 +368,13 @@ export class FakeGmail {
       for (const node of signature(name)) { const quote = editor.querySelector(".gmail_quote_container"); if (quote) quote.before(node); else editor.appendChild(node); }
       edited(true);
     });
-    const tools = h("div", { class: "toolbar" }, send, signatureButton, picker, discard);
+    // The quoted original of a reply stays folded away, outside the editor, until this is pressed.
+    const showTrimmed = h("div", { role: "button", "aria-label": "Show trimmed content" }).on("click", () => {
+      if (!compose.quote || !this.knobs.unfoldsQuote) return;
+      editor.appendChild(h("div", { class: "gmail_quote gmail_quote_container" }, "On a day, " + answers.from[1] + " wrote: " + textOfHtml(answers.html)));
+      compose.quote = ""; trimmed.value = "";
+    });
+    const tools = h("div", { class: "toolbar" }, send, signatureButton, picker, discard, ...(compose.quote ? [showTrimmed] : []));
 
     if (item) {
       compose.root = item.appendChild(h("table", {}, h("td", { class: "I5" }, form, editor, attachments, tools)));
@@ -371,7 +387,7 @@ export class FakeGmail {
       });
       compose.root = this.popups.appendChild(h("div", { role: "dialog" }, h("div", { class: "header" }, close), h("div", { class: "inner" }, form, h("div", {}, editor, attachments, tools))));
     }
-    Object.assign(compose, { form, editor, subject, rows, attachments, mode, answers });
+    Object.assign(compose, { form, editor, subject, rows, attachments, mode, answers, addChip });
     return compose;
   }
   close(compose) {
@@ -387,7 +403,9 @@ export class FakeGmail {
     const fields = {
       sync_id: compose.draftRef, from: [1, ACCOUNT, "Olive Owner"], to: chips("to"), cc: chips("cc"), bcc: chips("bcc"), labels: ["^all", "^r"], subject: compose.subject.value,
       html: "<div dir=\"ltr\">" + own(compose.editor) + "</div>" + (compose.quote ? "<br>" + compose.quote : ""), snippet: compose.editor.textContent.slice(0, 80),
-      attachments: compose.attachments.querySelectorAll("[aria-label^=\"Attachment:\"]").map((chip, index) => ({ part: "0." + (index + 1), filename: chip.childNodes[0].textContent, mime: "application/octet-stream" }))
+      // Gmail lists an inline image of the text as one more attachment of the message.
+      attachments: [...compose.editor.querySelectorAll("img").filter(image => /^cid:/.test(image.getAttribute("data-surl") || "")).map(() => "image.png"), ...compose.attachments.querySelectorAll("[aria-label^=\"Attachment:\"]").map(chip => chip.childNodes[0].textContent)]
+        .map((filename, index) => ({ part: "0." + (index + 1), filename, mime: "application/octet-stream" }))
     };
     const stored = message(String(++this.decimal), fields);
     let home = this.box.threads.get(compose.threadRef);
@@ -405,6 +423,7 @@ export class FakeGmail {
   send(compose) {
     compose.sendClicks++;
     this.log.push("send:" + compose.id);
+    this.knobs.on("send", compose);
     if (this.knobs.sendIgnored) return;
     const recipients = ["to", "cc", "bcc"].flatMap(kind => (compose.rows[kind] ? compose.rows[kind].row.querySelectorAll("div[role=\"option\"]") : []));
     if (!recipients.length) { this.window.alert("Please specify at least one recipient."); return; }
@@ -528,13 +547,15 @@ export class FakeGmail {
     }));
   }
   store(panel, params, boxes, label, back) {
+    this.knobs.on("filter", null);
     if (this.knobs.filterWorks) {
       const record = new Array(17).fill(null);
       const id = "z000000" + this.clock.now + "*" + (++this.decimal);
       const labelRecord = this.box.labels.find(found => found[1] === label.chosen);
-      record[0] = id; record[1] = "criteria"; record[2] = [params.get("from"), params.get("to"), params.get("subject"), params.get("has"), params.get("hasnot"), params.get("attach") ? 1 : null, null, 0];
+      record[0] = id; record[1] = "criteria" + (params.get("size") ? " " + (params.get("sizeoperator") === "s_ss" ? "smaller" : "larger") + ":" + params.get("size") : ""); record[2] = [params.get("from"), params.get("to"), params.get("subject"), params.get("has"), params.get("hasnot"), params.get("attach") ? 1 : null, null, 0];
       record[3] = boxes["Mark as read"].checked ? 1 : 0; record[4] = boxes["Star it"].checked ? 1 : 0; record[5] = boxes["Apply the label:"].checked && labelRecord ? labelRecord[0] : null;
-      record[6] = boxes["Skip the Inbox (Archive it)"].checked ? 1 : 0; record[7] = boxes["Delete it"].checked ? 1 : 0; record[16] = "^}q";
+      record[6] = boxes["Skip the Inbox (Archive it)"].checked ? 1 : 0; record[7] = boxes["Delete it"].checked ? 1 : 0; record[11] = boxes["Never mark it as important"].checked ? 2 : null; record[16] = "^}q";
+      Object.assign(record, this.knobs.storesOther || {});
       this.box.filters.push(record);
     }
     if (this.panel === panel) this.closePanel();

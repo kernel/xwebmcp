@@ -200,8 +200,9 @@ function page(box, url) {
 
 // --- running a tool -----------------------------------------------------------------------------------------------
 // Runs one tool the way the runtime does: execute is re-created from its source inside a page-like context. tab is
-// a fabricated Gmail tab (google-gmail-ui-page.mjs) for the tools that work Gmail's controls.
-export async function run(name, input, box, { origin = ORIGIN, signedIn = true, scripts = null, tab = null } = {}) {
+// a fabricated Gmail tab (google-gmail-ui-page.mjs) for the tools that work Gmail's controls; signal is the
+// WebMCP cancel signal those tools are handed.
+export async function run(name, input, box, { origin = ORIGIN, signedIn = true, scripts = null, tab = null, signal = undefined } = {}) {
   const tool = definition(name);
   const inline = scripts || (signedIn ? [`_GM_setData({"w43KIf":["sdpc","${box.xsrf}","${box.ik}","${ORIGIN}","${box.userPath}",[null,null,"US","en"]]});`] : ["window.unrelated = [1, 2];"]);
   const fetch = async (target, options = {}) => {
@@ -242,7 +243,7 @@ export async function run(name, input, box, { origin = ORIGIN, signedIn = true, 
   if (tab) tab.install(context);
   const execute = runInNewContext(`(${tool.execute.toString()})`, context);
   // Results cross the vm boundary as JSON, as they do when the runtime serializes them.
-  return JSON.parse(JSON.stringify(await execute(input)));
+  return JSON.parse(JSON.stringify(await (signal ? execute(input, { signal }) : execute(input))));
 }
 
 // --- JSON Schema subset ---------------------------------------------------------------------------------------------

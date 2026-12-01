@@ -45,7 +45,7 @@ test("the five compose tools are page tools on mail.google.com with the official
     if (sends) assert.match(tool.description, /Sending is irreversible.*pressed exactly once and never retried.*outcome_unknown/s, name);
     assert.equal(tool.inputSchema.additionalProperties, false, name);
     assert.equal(tool.outputSchema.oneOf.length, 2, name);
-    assert.ok(tool.outputSchema.oneOf[1].properties.error_kind.enum.includes("outcome_unknown"), name);
+    assert.ok(["outcome_unknown", "canceled"].every(kind => tool.outputSchema.oneOf[1].properties.error_kind.enum.includes(kind)), name);
     assert.match(tool.description, /timeout of at least 60 seconds/, name);
     // A page tool's function is re-created from its own source: it must not lean on the file's outer scope.
     assert.doesNotMatch(execute.toString(), /\bGMC_[A-Z_]+\b|\bGM_(PAGE|MESSAGE|DRAFT|ID|STRINGS|WRITE_ERRORS|MESSAGE_ID_INPUT|THREAD_ID_INPUT)\b|\bgm(Object|Result|cPick)\b/, name);
@@ -62,6 +62,7 @@ test("the five compose tools are page tools on mail.google.com with the official
     assert.match(attachments.description, /700,000 bytes.*1 MiB.*Google Drive/, name);
   }
   assert.equal(definition("send_message").tool.inputSchema.properties.include_signature.default, false);
+  assert.deepEqual(["to", "cc", "bcc"].map(kind => definition("reply").tool.inputSchema.properties[kind].minItems), [1, 1, 0]);
   assert.ok(Object.hasOwn(definition("forward").tool.outputSchema.oneOf[0].properties, "original_message_id"));
   for (const name of ["send_message", "reply", "forward"]) assert.ok(Object.hasOwn(definition(name).tool.outputSchema.oneOf[0].properties, "view_url") && Object.hasOwn(definition(name).tool.outputSchema.oneOf[0].properties, "label_ids"), name);
 });
@@ -96,7 +97,7 @@ test("every compose tool refuses a wrong page, a signed-out tab and malformed in
   for (const [name, input, pattern] of [
     ["create_draft", {}, /at least one of/], ["create_draft", { subject: "", body: "", to: [] }, /at least one of/], ["update_draft", { subject: "x" }, /draft_id is required/], ["update_draft", { draft_id: "Label_1" }, /draft id/],
     ["send_message", { subject: "Hello", body: "text" }, /to is required/], ["send_message", { to: ["a@example.com"] }, /subject or some text/], ["send_message", { to: ["a@example.com"], include_signature: "yes", subject: "x" }, /true or false/],
-    ["reply", { body: "text" }, /message_id is required/], ["reply", { message_id: hex("1002") }, /needs text/], ["reply", { message_id: hex("1002"), body: "", html_body: "  " }, /needs text/], ["reply", { message_id: "r-12", body: "x" }, /Gmail id/],
+    ["reply", { body: "text" }, /message_id is required/], ["reply", { message_id: hex("1002") }, /needs text/], ["reply", { message_id: hex("1002"), body: "x", reply_all: true, cc: [] }, /cc must not be an empty list: omit it to keep.*Nothing was sent/s], ["reply", { message_id: hex("1002"), body: "x", to: [] }, /to must not be an empty list/], ["reply", { message_id: hex("1002"), body: "", html_body: "  " }, /needs text/], ["reply", { message_id: "r-12", body: "x" }, /Gmail id/],
     ["forward", { message_id: hex("1002") }, /at least one recipient/], ["forward", { to: ["a@example.com"] }, /message_id is required/]
   ]) {
     const { box, gmail, call } = seeded();
@@ -164,7 +165,8 @@ test("html_body is pasted into Gmail's editor with inline images as data: URIs a
   assert.deepEqual(compose.uploaded, [{ name: "notes.txt", type: "text/plain", size: 3 }, { name: "unused.png", type: "image/png", size: 70 }]);
   const [image] = compose.editor.querySelectorAll("img");
   assert.match(image.getAttribute("data-surl"), /^cid:ii_/);
-  assert.deepEqual(draftsOf(box)[0].attachments.map(file => file.filename), ["notes.txt", "unused.png"]);
+  // Gmail lists the inline image as an attachment of its own, next to the two files.
+  assert.deepEqual(draftsOf(box)[0].attachments.map(file => file.filename), ["image.png", "notes.txt", "unused.png"]);
 });
 
 test("a draft is not reported while its inline images, uploads or the editor's paste did not go through", async () => {
@@ -264,6 +266,44 @@ test("update_draft merges recipients, subject and text, and replaces the draft's
   assert.match(current(box).html, /^<div dir="ltr"><div>Title<\/div><br><div dir="ltr"><div class="gmail_quote">/);
 });
 
+test("update_draft reports the draft only as saved after its changes, never the version from before", async () => {
+  // Only the files are taken away: the version from before still has the same recipients, subject and text.
+  let { box, gmail, call } = seeded({ saveDelay: 1500 });
+  storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Same", text: "Same text", attachments: ["old.txt"] });
+  let result = ok("update_draft", await call("update_draft", { draft_id: "r7000000000000000001" }));
+  let [now] = draftsOf(box);
+  assert.deepEqual([now.attachments, result.message_id, result.message_id === hex("7000")], [[], hex(now.decimal), false]);
+  assert.ok(gmail.log.indexOf("save:1") >= 0 && gmail.log.indexOf("save:1") < gmail.log.indexOf("save-close:1"));
+  // A file replaced by one of the same name, and text replaced by its own beginning, look the same or less: only
+  // the newer version counts.
+  ({ box, gmail, call } = seeded({ saveDelay: 1500 }));
+  storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Same", text: "Old text that goes on", attachments: ["same.txt"] });
+  result = ok("update_draft", await call("update_draft", { draft_id: "r7000000000000000001", body: "Old text", attachments: [{ filename: "same.txt", content: "QUJD" }] }));
+  [now] = draftsOf(box);
+  assert.deepEqual([now.html, now.attachments.map(file => file.filename), result.message_id, gmail.composes[0].uploaded], ["<div dir=\"ltr\"><div>Old text</div></div>", ["same.txt"], hex(now.decimal), [{ name: "same.txt", type: "application/octet-stream", size: 3 }]]);
+  assert.notEqual(result.message_id, hex("7000"));
+  // When Gmail never stores the change, the old version is not passed off as the result.
+  ({ box, gmail, call } = seeded({ saves: false }));
+  storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Same", text: "Same text", attachments: ["old.txt"] });
+  failed("update_draft", await call("update_draft", { draft_id: "r7000000000000000001" }), "outcome_unknown", /did not show it with this content/);
+  // An update that changes nothing has nothing to wait for.
+  ({ box, gmail, call } = seeded());
+  storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Same", text: "Same text" });
+  result = ok("update_draft", await call("update_draft", { draft_id: "r7000000000000000001" }));
+  assert.equal(result.message_id, hex("7000"));
+});
+
+test("update_draft takes the inline images out of text that is kept, as it takes out the draft's files", async () => {
+  const { box, gmail, call } = seeded();
+  storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Pictures", text: "Before  after", attachments: ["image.png", "image.png", "old.txt"],
+    nodes: () => [new Text("Before "), h("img", { src: "blob:https://mail.google.com/1", "data-surl": "cid:ii_old" }), new Text(" after"), h("div", { class: "gmail_quote" }, "quoted ", h("img", { src: "blob:https://mail.google.com/2", "data-surl": "cid:ii_quoted" }))] });
+  ok("update_draft", await call("update_draft", { draft_id: "r7000000000000000001", subject: "No pictures" }));
+  const [now] = draftsOf(box);
+  // The text and the quoted mail (with its own picture) stay; the draft's own inline image and file are gone.
+  assert.equal(now.html, "<div dir=\"ltr\"><div dir=\"ltr\">Before  after<div class=\"gmail_quote\">quoted <img src=\"blob:https://mail.google.com/2\" data-surl=\"cid:ii_quoted\"></div></div></div>");
+  assert.deepEqual([now.subject, gmail.composes[0].pasted], ["No pictures", []]);
+});
+
 test("update_draft uses a window the tab already has open on the draft, and refuses what is not an editable draft", async () => {
   const { box, gmail, call } = seeded();
   const { stored, thread: home } = storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Open already" });
@@ -339,27 +379,42 @@ test("send_message with draft_id sends that draft as it is and ignores every oth
   assert.deepEqual(gmail.log.filter(entry => entry.startsWith("discard")), [], "an existing draft is never discarded");
 });
 
-test("a question Gmail asks when Send is pressed is answered Cancel and reported; nothing is sent", async () => {
+test("a question Gmail asks when Send is pressed is answered Cancel; nothing is sent, and that is said only when it is certain", async () => {
   // Gmail asks through window.confirm, which would hold the page: the tools answer it themselves, with Cancel.
+  const asking = function (compose) { compose.sendClicks++; this.log.push("send:" + compose.id); if (this.window.confirm("It seems like you have forgotten to attach a file. Send anyway?")) this.deliver(compose); };
   let { box, gmail, call } = seeded();
-  const send = gmail.send;
-  gmail.send = function (compose) { compose.sendClicks++; this.log.push("send:" + compose.id); if (this.window.confirm("It seems like you have forgotten to attach a file. Send anyway?")) this.deliver(compose); };
-  failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "see attached" }), "site_error", /did not send.*forgotten to attach a file.*answered Cancel.*Nothing was sent.*discarded/s);
+  gmail.send = asking;
+  failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "see attached" }), "site_error", /did not send.*forgotten to attach a file.*answered Cancel; the message is still a draft\. Nothing was sent.*discarded/s);
   assert.deepEqual([gmail.composes[0].sendClicks, sentBy(box, gmail).length, draftsOf(box).length, gmail.nativeConfirms], [1, 0, 0, []]);
   // The page's own confirm and alert are back in place afterwards.
   assert.equal(gmail.window.confirm("still Gmail's"), true);
   gmail.window.alert("still Gmail's");
   assert.deepEqual(gmail.nativeConfirms, ["still Gmail's", "still Gmail's"]);
-  gmail.send = send;
   // A question in a dialog of Gmail's own gets its Cancel button, never the button that would go ahead.
   ({ box, gmail, call } = seeded({ sendDialog: { text: "Some recipients are outside your organization. Send anyway?", buttons: ["Cancel", "Send anyway"] } }));
   storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["a@example.com"], subject: "Stored" });
   failed("send_message", await call("send_message", { draft_id: "r7000000000000000001" }), "site_error", /outside your organization.*answered Cancel.*Nothing was sent/s);
   assert.deepEqual([gmail.composes[0].sendClicks, gmail.log.filter(entry => entry.startsWith("dialog:")), sentBy(box, gmail).length, draftsOf(box).length], [1, ["dialog:Cancel"], 0, 1]);
-  // A dialog with no Cancel is left alone and said to be open.
+  // Without that certainty the outcome is unknown and the box is left alone: a dialog that offers no Cancel, ...
   ({ box, gmail, call } = seeded({ sendDialog: { text: "Error: an address was not recognized.", buttons: ["OK"] } }));
-  failed("reply", await call("reply", { message_id: hex("1002"), body: "Hello" }), "site_error", /address was not recognized.*dialog is still open.*Nothing was sent/s);
-  assert.deepEqual([gmail.log.filter(entry => entry.startsWith("dialog:")), sentBy(box, gmail).length], [[], 0]);
+  let result = failed("reply", await call("reply", { message_id: hex("1002"), body: "Hello" }), "outcome_unknown", /Send was pressed once and Gmail then said: "Error: an address was not recognized\.OK".*could not be established.*Do not send it again blindly/s);
+  assert.doesNotMatch(result.error_message, /Nothing was sent|discarded/);
+  assert.deepEqual([gmail.composes[0].sendClicks, gmail.composes[0].closed, gmail.log.filter(entry => /^(dialog|discard)/.test(entry)), sentBy(box, gmail).length], [1, false, [], 0]);
+  // ... a notice that asked nothing, ...
+  ({ box, gmail, call } = seeded());
+  gmail.send = function (compose) { compose.sendClicks++; this.window.alert("Your message is being checked."); };
+  result = failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }), "outcome_unknown", /Gmail then said: "Your message is being checked\."/);
+  assert.deepEqual([gmail.composes[0].closed, gmail.log.filter(entry => entry.startsWith("discard")), gmail.nativeConfirms], [false, [], []]);
+  // ... a question answered Cancel while Gmail's servers cannot be read, ...
+  ({ box, gmail, call } = seeded({ on: (event, compose) => { if (event === "send") gmail.knobs.hangsReads = true; } }));
+  gmail.send = function (compose) { this.knobs.on("send", compose); asking.call(this, compose); };
+  failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "see attached" }), "outcome_unknown", /forgotten to attach a file.*could not be established/s);
+  assert.deepEqual([gmail.composes[0].sendClicks, gmail.composes[0].closed], [1, false]);
+  // ... and a dialog that came up although Gmail's servers already show the message as sent, which is then a success.
+  ({ box, gmail, call } = seeded());
+  gmail.send = function (compose) { compose.sendClicks++; this.save(compose); compose.stored.labels = ["^all", "^f"]; this.dialog("Add these people to your contacts?", ["Cancel", "OK"]); };
+  ok("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }));
+  assert.deepEqual([gmail.composes[0].sendClicks, gmail.log.filter(entry => entry.startsWith("discard"))], [1, []]);
 });
 
 test("Send is pressed exactly once: an unconfirmed send is outcome_unknown and nothing is discarded or retried", async () => {
@@ -472,17 +527,76 @@ test("forward sends Gmail's own forward with the comment above the forwarded mes
   assert.match(sentBy(box, gmail)[0].html, /^<div dir="ltr"><div>Rich comment<\/div><br><div class="gmail_quote gmail_quote_container">/);
 });
 
-test("send_message threads a new message into a conversation through Gmail's reply box, to the recipients given", async () => {
+test("send_message threads a new message into a conversation without sending its recipients the earlier mail", async () => {
   let { box, gmail, call } = seeded();
   let result = ok("send_message", await call("send_message", { to: ["ann@example.com"], body: "Into the thread", reply_thread_id: hex("1000") }));
   let [sent] = sentBy(box, gmail);
-  // The latest message that is not a draft is the one answered; Gmail's subject is kept, the recipients are the caller's.
-  assert.deepEqual([gmail.composes[0].answers.sync_id, emails(sent.to), sent.subject, result.thread_id], ["msg-f:1002", ["ann@example.com"], "Re: Quarterly plan", hex("1000")]);
-  assert.match(sent.html, /Into the thread.*gmail_quote.*Latest/s);
+  // The latest message that is not a draft is the one answered; Gmail's subject is kept, the recipients are the
+  // caller's in every row, and the quoted original Gmail folds into a reply is taken out before sending.
+  assert.deepEqual([gmail.composes[0].answers.sync_id, emails(sent.to), emails(sent.cc), emails(sent.bcc), sent.subject, result.thread_id], ["msg-f:1002", ["ann@example.com"], [], [], "Re: Quarterly plan", hex("1000")]);
+  assert.equal(sent.html, "<div dir=\"ltr\"><div>Into the thread</div></div>");
+  // reply, by contrast, keeps the quote.
   ({ box, gmail, call } = seeded());
-  result = ok("send_message", await call("send_message", { to: ["ann@example.com"], subject: "A new subject", html_body: "<p>Hi</p>", reply_to_message_id: hex("1000"), reply_thread_id: hex("1000") }));
+  ok("reply", await call("reply", { message_id: hex("1002"), body: "With the quote" }));
+  assert.match(sentBy(box, gmail)[0].html, /With the quote.*gmail_quote.*Latest/s);
+  ({ box, gmail, call } = seeded());
+  result = ok("send_message", await call("send_message", { to: ["ann@example.com"], cc: ["bob@example.com"], subject: "A new subject", html_body: "<p>Hi</p>", reply_to_message_id: hex("1000"), reply_thread_id: hex("1000") }));
   [sent] = sentBy(box, gmail);
-  assert.deepEqual([gmail.composes[0].answers.sync_id, sent.subject, result.subject], ["msg-f:1000", "A new subject", "A new subject"]);
+  assert.deepEqual([gmail.composes[0].answers.sync_id, sent.subject, result.subject, emails(sent.cc), /gmail_quote|First/.test(sent.html)], ["msg-f:1000", "A new subject", "A new subject", ["bob@example.com"], false]);
+  // A reply box that will not give up the quote is not sent from.
+  ({ box, gmail, call } = seeded({ unfoldsQuote: false }));
+  failed("send_message", await call("send_message", { to: ["ann@example.com"], body: "Into the thread", reply_thread_id: hex("1000") }), "site_error", /did not give up the quoted original.*discarded/s);
+  assert.deepEqual([gmail.composes[0].sendClicks, sentBy(box, gmail).length, draftsOf(box).length], [0, 0, 0]);
+});
+
+test("Send is pressed only while the recipient rows still hold what they held when they were set", async () => {
+  // Something adds a recipient after the rows were set (here: while the text is pasted).
+  let { box, gmail, call } = seeded({ on: (event, compose) => { if (event === "paste") compose.addChip("to", "intruder@example.com"); } });
+  for (const [name, input] of [["send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }], ["reply", { message_id: hex("1002"), body: "text" }], ["forward", { message_id: hex("1002"), to: ["a@example.com"], forward_text: "text" }]]) {
+    failed(name, await call(name, input), "site_error", /recipients in Gmail's compose box changed while the message was being prepared\. Nothing was sent.*discarded/s);
+    assert.deepEqual([gmail.composes.at(-1).sendClicks, sentBy(box, gmail).length], [0, 0], name);
+  }
+  // A draft is sent as Gmail's servers hold it: a window on it that shows other recipients (unsaved changes) is not sent from.
+  ({ box, gmail, call } = seeded());
+  const { stored, thread: home } = storedDraft(box, { decimal: 7000, reference: "r7000000000000000001", to: ["kept@example.com"], subject: "Stored" });
+  const open = gmail.openCompose({ draft: stored, thread: home });
+  open.addChip("to", "unsaved@example.com");
+  failed("send_message", await call("send_message", { draft_id: "r7000000000000000001" }), "site_error", /shows other recipients than the stored draft.*Nothing was sent/s);
+  assert.deepEqual([open.sendClicks, sentBy(box, gmail).length, draftsOf(box).length], [0, 0, 1]);
+  // A forward or new message has exactly the rows asked for: an empty row stays empty.
+  ({ box, gmail, call } = seeded());
+  ok("forward", await call("forward", { message_id: hex("1000"), cc: ["only-cc@example.com"] }));
+  assert.deepEqual([emails(sentBy(box, gmail)[0].to), emails(sentBy(box, gmail)[0].cc), emails(sentBy(box, gmail)[0].bcc)], [[], ["only-cc@example.com"], []]);
+});
+
+test("a canceled call stops before sending, or reports an unknown outcome once Send was pressed; reads never outlast the call's time", async () => {
+  // Canceled before it began: nothing is opened.
+  let { box, gmail, call } = seeded();
+  failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }, { signal: AbortSignal.abort() }), "canceled", /canceled before Gmail was asked to send/);
+  assert.deepEqual([gmail.composes.length, gmail.log, box.requests.length], [0, [], 0]);
+  // Canceled while an attachment uploads: Send is never pressed and the box this call opened is discarded.
+  for (const [name, input] of [["send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }], ["reply", { message_id: hex("1002"), body: "text" }], ["forward", { message_id: hex("1002"), to: ["a@example.com"] }], ["create_draft", { subject: "Hello" }]]) {
+    const controller = new AbortController();
+    ({ box, gmail, call } = seeded({ on: event => { if (event === "upload") controller.abort(); } }));
+    failed(name, await call(name, { ...input, attachments: [{ content: "QUJD" }] }, { signal: controller.signal }), "canceled", /canceled before.*discarded/s);
+    assert.deepEqual([gmail.composes[0].sendClicks, gmail.composes[0].closed, gmail.log.at(-1), sentBy(box, gmail).length, draftsOf(box).length], [0, true, "discard:1", 0, 0], name);
+  }
+  // Canceled after Send was pressed: nothing is tidied away and the outcome is unknown.
+  const controller = new AbortController();
+  ({ box, gmail, call } = seeded({ sendDelay: 5000, on: event => { if (event === "send") controller.abort(); } }));
+  const result = failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }, { signal: controller.signal }), "outcome_unknown", /canceled after Gmail had been asked to go ahead/);
+  assert.doesNotMatch(result.error_message, /discarded|Nothing was sent/);
+  assert.deepEqual([gmail.composes[0].sendClicks, gmail.log.filter(entry => entry.startsWith("discard"))], [1, []]);
+  // Gmail not answering while ids are resolved uses up the call's time, not more: nothing is opened.
+  ({ box, gmail, call } = seeded({ hangsReads: true }));
+  const started = gmail.clock.now;
+  failed("reply", await call("reply", { message_id: hex("1002"), body: "text" }), "site_error", /did not answer within the time this call has\. Nothing was sent or changed/);
+  assert.deepEqual([gmail.composes.length, gmail.hashes, gmail.clock.now - started <= 51000], [0, [], true]);
+  // Gmail not answering after Send was pressed: the wait for the result ends with the call's time, outcome unknown.
+  ({ box, gmail, call } = seeded({ on: event => { if (event === "send") gmail.knobs.hangsReads = true; } }));
+  const pressed = gmail.clock.now;
+  failed("send_message", await call("send_message", { to: ["a@example.com"], subject: "Hello", body: "text" }), "outcome_unknown", /Send was pressed once/);
+  assert.deepEqual([gmail.composes[0].sendClicks, gmail.clock.now - pressed <= 51000], [1, true]);
 });
 
 test("only one compose or filter call runs in a tab at a time", async () => {

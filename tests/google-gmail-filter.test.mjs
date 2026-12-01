@@ -22,6 +22,7 @@ test("create_filter takes the official criteria and action fields in snake_case"
   assert.deepEqual(Object.keys(tool.inputSchema.properties.action.properties), ["add_label_ids", "remove_label_ids"]);
   assert.deepEqual(Object.keys(tool.outputSchema.oneOf[0].properties).sort(), ["account", "action", "criteria", "id", "status"]);
   assert.match(tool.description, /Not idempotent, unlike the official tool.*check list_filters first/s);
+  assert.ok(["outcome_unknown", "canceled", "not_authenticated"].every(kind => tool.outputSchema.oneOf[1].properties.error_kind.enum.includes(kind)));
 });
 
 test("create_filter refuses a wrong page, a signed-out tab and criteria or actions Gmail's form cannot express, before touching Gmail", async () => {
@@ -136,6 +137,52 @@ test("Create filter is not pressed with a dialog in the way, and a failure after
   const result = failed(await call(SIMPLE), "outcome_unknown", /failed unexpectedly after Gmail had been asked to go ahead.*list_filters/s);
   assert.doesNotMatch(result.error_message, /No filter was created/);
   assert.deepEqual(gmail.log, ["criteria", "create-filter"]);
+});
+
+test("only the filter that stores what was asked for is reported: another new filter is not taken for it", async () => {
+  // A filter written from elsewhere while this call waits (other criteria) is not this call's filter.
+  let { box, gmail, call } = seeded({ filterWorks: false, on: event => { if (event === "filter") box.filters.push(filter("z000000999*1", "from:(other@example.com)", ["other@example.com", null, null, null, null, null], { 3: 1 })); } });
+  failed(await call(SIMPLE), "outcome_unknown", /did not show the new filter/);
+  assert.equal(box.filters.length, 2);
+  // Nor is a new filter with the requested criteria but other stored actions (here it also stars), another size
+  // condition, or another label.
+  for (const [input, knobs] of [
+    [SIMPLE, { storesOther: { 4: 1 } }], [SIMPLE, { storesOther: { 3: 0 } }], [SIMPLE, { storesOther: { 11: 2 } }], [SIMPLE, { storesOther: { 5: "^x_1" } }],
+    [{ criteria: { from: "billing@example.com", size: 500, size_comparison: "LARGER" }, action: SIMPLE.action }, { storesOther: { 1: "criteria larger:5000" } }],
+    [{ criteria: SIMPLE.criteria, action: { add_label_ids: ["Label_2"] } }, { storesOther: { 5: "^x_1" } }]
+  ]) {
+    ({ box, gmail, call } = seeded(knobs));
+    const result = failed(await call(input), "outcome_unknown", /pressed once.*check list_filters first/s);
+    assert.doesNotMatch(result.error_message, /No filter was created/);
+    assert.deepEqual([gmail.log, box.filters.length], [["criteria", "create-filter"], 2]);
+  }
+  // Two new filters that both match cannot be told apart either.
+  ({ box, gmail, call } = seeded({ on: event => { if (event === "filter") box.filters.push(filter("z000000999*2", "criteria", ["billing@example.com", null, null, null, null, null, null, 0], { 3: 1 })); } }));
+  failed(await call(SIMPLE), "outcome_unknown");
+  assert.equal(box.filters.length, 3);
+});
+
+test("a canceled create_filter stops before the last press, or reports an unknown outcome after it", async () => {
+  let { box, gmail, call } = seeded();
+  failed(await call(SIMPLE, { signal: AbortSignal.abort() }), "canceled", /canceled before/);
+  assert.deepEqual([gmail.log, gmail.hashes, box.requests.length, box.filters.length], [[], [], 0, 1]);
+  // Canceled between the two steps: the actions are never confirmed and the form is closed again.
+  const between = new AbortController();
+  ({ box, gmail, call } = seeded());
+  const actions = gmail.actions;
+  gmail.actions = function (...args) { between.abort(); return actions.apply(this, args); };
+  failed(await call(SIMPLE, { signal: between.signal }), "canceled");
+  assert.deepEqual([gmail.log, box.filters.length, gmail.hash, gmail.panel], [["criteria"], 1, "#inbox", null]);
+  const after = new AbortController();
+  ({ box, gmail, call } = seeded({ filterDelay: 4000 }));
+  const store = gmail.store;
+  gmail.store = function (...args) { after.abort(); return store.apply(this, args); };
+  failed(await call(SIMPLE, { signal: after.signal }), "outcome_unknown", /canceled after Gmail had been asked to go ahead.*list_filters/s);
+  assert.deepEqual(gmail.log, ["criteria", "create-filter"]);
+  // Gmail not answering uses up the call's time and no more.
+  ({ box, gmail, call } = seeded({ hangsReads: true }));
+  failed(await call(SIMPLE), "site_error", /did not answer within the time this call has\. No filter was created/);
+  assert.deepEqual([gmail.log, gmail.hashes], [[], []]);
 });
 
 test("a tab without Gmail's English search options is a wrong page for create_filter", async () => {
