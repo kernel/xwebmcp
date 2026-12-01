@@ -62,64 +62,173 @@
   },
   execute: async (input) => {
     const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
-    if (!input || typeof input !== "object" || Array.isArray(input)) return fail("invalid_input", "Input must be an object. Nothing was requested.");
-    const unknown = Object.keys(input).find(key => !["query", "sort", "order", "page"].includes(key));
-    if (unknown) return fail("invalid_input", "Unknown input field " + unknown + ". Nothing was requested.");
-    const SORTS = { best_match: null, stars: "stars", forks: "forks", updated: "updated", help_wanted_issues: "help-wanted-issues" };
+    const allowedKeys = ["query", "sort", "order", "page"];
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return fail("invalid_input", "Input must be an object. Nothing was requested.");
+    }
+
+    const unknown = Object.keys(input).find(key => !allowedKeys.includes(key));
+    if (unknown) {
+      return fail("invalid_input", "Unknown input field " + unknown + ". Nothing was requested.");
+    }
+
+    const SORTS = {
+      best_match: null,
+      stars: "stars",
+      forks: "forks",
+      updated: "updated",
+      help_wanted_issues: "help-wanted-issues"
+    };
     const query = typeof input.query === "string" ? input.query.trim() : "";
     const sort = input.sort === undefined ? "best_match" : input.sort;
     const order = input.order === undefined ? "desc" : input.order;
     const page = input.page === undefined ? 1 : input.page;
-    if (!query || Array.from(query).length > 256) return fail("invalid_input", "query must be 1 to 256 characters of search text. Nothing was requested.");
-    if (typeof sort !== "string" || !Object.hasOwn(SORTS, sort)) return fail("invalid_input", "sort must be one of best_match, stars, forks, updated, help_wanted_issues. Nothing was requested.");
-    if (order !== "desc" && order !== "asc") return fail("invalid_input", "order must be desc or asc. Nothing was requested.");
-    if (!Number.isInteger(page) || page < 1 || page > 100) return fail("invalid_input", "page must be an integer from 1 to 100. Nothing was requested.");
-    if (location.origin !== "https://github.com") return fail("wrong_page", "This tool works only on https://github.com pages; open github.com in this tab first. Nothing was requested.");
+
+    if (!query || Array.from(query).length > 256) {
+      return fail("invalid_input", "query must be 1 to 256 characters of search text. Nothing was requested.");
+    }
+    if (typeof sort !== "string" || !Object.hasOwn(SORTS, sort)) {
+      return fail("invalid_input", "sort must be one of best_match, stars, forks, updated, help_wanted_issues. Nothing was requested.");
+    }
+    if (order !== "desc" && order !== "asc") {
+      return fail("invalid_input", "order must be desc or asc. Nothing was requested.");
+    }
+    if (!Number.isInteger(page) || page < 1 || page > 100) {
+      return fail("invalid_input", "page must be an integer from 1 to 100. Nothing was requested.");
+    }
+    if (location.origin !== "https://github.com") {
+      return fail("wrong_page", "This tool works only on https://github.com pages; open github.com in this tab first. Nothing was requested.");
+    }
 
     const text = node => {
       if (node.nodeType === 3) return node.data;
       return node.nodeType === 1 ? Array.from(node.childNodes, text).join("") : "";
     };
-    const plain = html => text(new DOMParser().parseFromString(html, "text/html").body).replace(/\s+/g, " ").trim();
-    const utc = value => { const time = new Date(value); return Number.isNaN(time.getTime()) ? null : time.toISOString(); };
+    const plain = html => {
+      return text(new DOMParser().parseFromString(html, "text/html").body)
+        .replace(/\s+/g, " ")
+        .trim();
+    };
+    const utc = value => {
+      const time = new Date(value);
+      return Number.isNaN(time.getTime()) ? null : time.toISOString();
+    };
     const changed = () => Object.assign(new Error("unexpected search response shape"), { siteChanged: true });
 
-    const url = new URL("/search", location.origin);
-    url.searchParams.set("q", query);
-    url.searchParams.set("type", "repositories");
-    if (SORTS[sort]) { url.searchParams.set("s", SORTS[sort]); url.searchParams.set("o", order); }
-    if (page > 1) url.searchParams.set("p", String(page));
-    try {
-      const response = await fetch(url.pathname + url.search, { headers: { Accept: "application/json" } });
-      if (response.status === 429) return fail("throttled", "GitHub rate-limited this browser (HTTP 429). Wait a minute or more before searching again; nothing was changed.");
-      if (response.status === 403) return fail("blocked", "GitHub refused the search request (HTTP 403). Nothing was changed.");
-      if (/^\/login(\/|$)/.test(new URL(response.url).pathname)) return fail("login_required", "GitHub asked for sign-in before answering this search.");
-      if (!response.ok) return fail("unknown", "GitHub's search answered HTTP " + response.status + ".");
-      let route;
-      try { route = JSON.parse(await response.text()).payload.blackbirdSearchRoute; } catch { throw changed(); }
-      if (!route || !Array.isArray(route.results) || !Number.isInteger(route.result_count) || !Number.isInteger(route.page_count)) throw changed();
-      const warnings = (Array.isArray(route.errors) ? route.errors : []).slice(0, 5)
-        .map(e => e && typeof e.message === "string" ? (e.message + (typeof e.suggestion === "string" && e.suggestion ? " Suggestion: " + e.suggestion : "")).slice(0, 300) : null)
+    const buildRequestPath = () => {
+      const url = new URL("/search", location.origin);
+      url.searchParams.set("q", query);
+      url.searchParams.set("type", "repositories");
+      if (SORTS[sort]) {
+        url.searchParams.set("s", SORTS[sort]);
+        url.searchParams.set("o", order);
+      }
+      if (page > 1) url.searchParams.set("p", String(page));
+      return url.pathname + url.search;
+    };
+
+    const classifySearchResponse = response => {
+      if (response.status === 429) {
+        return fail(
+          "throttled",
+          "GitHub rate-limited this browser (HTTP 429). Wait a minute or more before searching again; nothing was changed."
+        );
+      }
+      if (response.status === 403) {
+        return fail("blocked", "GitHub refused the search request (HTTP 403). Nothing was changed.");
+      }
+      if (/^\/login(\/|$)/.test(new URL(response.url).pathname)) {
+        return fail("login_required", "GitHub asked for sign-in before answering this search.");
+      }
+      if (!response.ok) {
+        return fail("unknown", "GitHub's search answered HTTP " + response.status + ".");
+      }
+      return null;
+    };
+
+    const getRoute = async response => {
+      let body;
+      try {
+        body = JSON.parse(await response.text());
+      } catch {
+        throw changed();
+      }
+
+      const route = body && body.payload && body.payload.blackbirdSearchRoute;
+      const validRoute = route
+        && Array.isArray(route.results)
+        && Number.isInteger(route.result_count)
+        && Number.isInteger(route.page_count);
+      if (!validRoute) throw changed();
+      return route;
+    };
+
+    const mapWarnings = route => {
+      const errors = Array.isArray(route.errors) ? route.errors : [];
+      return errors
+        .slice(0, 5)
+        .map(entry => {
+          if (!entry || typeof entry.message !== "string") return null;
+          const suggestion = typeof entry.suggestion === "string" && entry.suggestion
+            ? " Suggestion: " + entry.suggestion
+            : "";
+          return (entry.message + suggestion).slice(0, 300);
+        })
         .filter(Boolean);
-      if (route.results.length === 0) return { status: "no_results", query, page, warnings };
-      const results = route.results.map(item => {
-        const repo = item && item.repo && item.repo.repository;
-        if (!repo || typeof repo.owner_login !== "string" || typeof repo.name !== "string" || !Number.isInteger(item.followers)) throw changed();
-        const fullName = repo.owner_login + "/" + repo.name;
-        return {
-          full_name: fullName,
-          url: "https://github.com/" + fullName,
-          description: typeof item.hl_trunc_description === "string" && item.hl_trunc_description ? plain(item.hl_trunc_description) : null,
-          language: typeof item.language === "string" ? item.language : null,
-          stars: item.followers,
-          topics: Array.isArray(item.topics) ? item.topics.filter(t => typeof t === "string") : [],
-          archived: item.archived === true,
-          updated_at: utc(repo.updated_at)
-        };
-      });
-      return { status: "ok", query, sort, order: sort === "best_match" ? null : order, page, page_count: route.page_count, result_count: route.result_count, results, warnings };
+    };
+
+    const mapRepository = item => {
+      const repo = item && item.repo && item.repo.repository;
+      const validItem = repo
+        && typeof repo.owner_login === "string"
+        && typeof repo.name === "string"
+        && Number.isInteger(item.followers);
+      if (!validItem) throw changed();
+
+      const fullName = repo.owner_login + "/" + repo.name;
+      return {
+        full_name: fullName,
+        url: "https://github.com/" + fullName,
+        description: typeof item.hl_trunc_description === "string" && item.hl_trunc_description
+          ? plain(item.hl_trunc_description)
+          : null,
+        language: typeof item.language === "string" ? item.language : null,
+        stars: item.followers,
+        topics: Array.isArray(item.topics)
+          ? item.topics.filter(topic => typeof topic === "string")
+          : [],
+        archived: item.archived === true,
+        updated_at: utc(repo.updated_at)
+      };
+    };
+
+    try {
+      const response = await fetch(buildRequestPath(), { headers: { Accept: "application/json" } });
+      const responseError = classifySearchResponse(response);
+      if (responseError) return responseError;
+
+      const route = await getRoute(response);
+      const warnings = mapWarnings(route);
+      if (route.results.length === 0) {
+        return { status: "no_results", query, page, warnings };
+      }
+
+      const results = route.results.map(mapRepository);
+      return {
+        status: "ok",
+        query,
+        sort,
+        order: sort === "best_match" ? null : order,
+        page,
+        page_count: route.page_count,
+        result_count: route.result_count,
+        results,
+        warnings
+      };
     } catch (error) {
-      if (error && error.siteChanged) return fail("site_changed", "GitHub's search response no longer has the expected shape; the tool needs updating. Nothing was changed.");
+      if (error && error.siteChanged) {
+        return fail("site_changed", "GitHub's search response no longer has the expected shape; the tool needs updating. Nothing was changed.");
+      }
       return fail("unknown", "The search request failed: " + (error && error.message ? error.message : String(error)));
     }
   }
