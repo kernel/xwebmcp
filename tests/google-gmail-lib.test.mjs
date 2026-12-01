@@ -392,10 +392,16 @@ test("filters translate only the encodings seen live and flag the rest", () => {
     { id: "1700000000001", criteria: { from: "news@example.com", subject: "Weekly digest" }, action: { add_label_ids: [], remove_label_ids: ["UNREAD", "INBOX"] }, has_unmapped_fields: false });
   assert.deepEqual(plain(lib.gmFilterOut(record(["vip@example.com", null, null, null, null, 0, null, 0], { 9: 2, 11: 1, 12: 1, 13: "^smartlabel_personal" }))),
     { id: "1700000000001", criteria: { from: "vip@example.com" }, action: { add_label_ids: ["IMPORTANT", "CATEGORY_PERSONAL"], remove_label_ids: ["SPAM"] }, has_unmapped_fields: false });
+  // Importance has a slot of its own: 1 always marks as important, 2 never does.
+  assert.deepEqual(plain(lib.gmFilterOut(record(["a@example.com"], { 11: 1 }))), { id: "1700000000001", criteria: { from: "a@example.com" }, action: { add_label_ids: ["IMPORTANT"], remove_label_ids: [] }, has_unmapped_fields: false });
+  assert.deepEqual(plain(lib.gmFilterOut(record(["a@example.com"], { 11: 2 }))), { id: "1700000000001", criteria: { from: "a@example.com" }, action: { add_label_ids: [], remove_label_ids: ["IMPORTANT"] }, has_unmapped_fields: false });
   // A label id in an action slot is the label the filter applies.
   assert.deepEqual(plain(lib.gmFilterOut(record(["a@example.com"], { 5: "^x_12" }))).action, { add_label_ids: ["Label_12"], remove_label_ids: [] });
   // Anything not seen live is flagged instead of guessed.
-  for (const unknown of [{ 4: 1 }, { 8: "forward@example.com" }, { 9: 1 }, { 11: 1 }, { 12: 1, 13: "^smartlabel_social" }, { 13: "^unknown" }, { 14: 1 }, { 15: "x" }]) assert.equal(lib.gmFilterOut(record(["a@example.com"], unknown)).has_unmapped_fields, true, JSON.stringify(unknown));
+  for (const unknown of [{ 4: 1 }, { 8: "forward@example.com" }, { 9: 1 }, { 9: 2 }, { 9: 1, 12: 1 }, { 11: 3 }, { 12: 1 }, { 12: 1, 13: "^smartlabel_social" }, { 13: "^unknown" }, { 14: 1 }, { 15: "x" }]) assert.equal(lib.gmFilterOut(record(["a@example.com"], unknown)).has_unmapped_fields, true, JSON.stringify(unknown));
+  // One of the two never-spam flags alone is neither never-spam nor, as it was once read, importance.
+  assert.deepEqual(plain(lib.gmFilterOut(record(["a@example.com"], { 9: 2 })).action), { add_label_ids: [], remove_label_ids: [] });
+  assert.deepEqual(plain(lib.gmFilterOut(record(["a@example.com"], { 11: 3 })).action), { add_label_ids: [], remove_label_ids: [] });
   assert.equal(lib.gmFilterOut(record(["a@example.com", null, null, null, null, 0, 5, 1])).has_unmapped_fields, true);
   assert.deepEqual(plain(lib.gmFilterOut(record(null))), { id: "1700000000001", criteria: {}, action: { add_label_ids: [], remove_label_ids: [] }, has_unmapped_fields: false });
 });
