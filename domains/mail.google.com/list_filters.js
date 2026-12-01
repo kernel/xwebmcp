@@ -101,7 +101,7 @@
     tool: {
       name: "list_filters",
       title: "List filters",
-      description: "List one page of the mail filters of the signed-in Gmail mailbox, in Gmail's order: each filter's id, its criteria (from, to, subject, has_attachment, and query for \"has the words\"; \"doesn't have\" is does_not_contain_words when it is one plain word on its own and otherwise the negated group -(…) inside query, so the two are never both present) and its action as label ids to add and remove, the way the official tools express it: skip the Inbox removes INBOX, mark as read removes UNREAD, delete adds TRASH, never send to Spam removes SPAM, mark important adds IMPORTANT, categorize adds a CATEGORY_ label, apply a label adds its Label_ id. Only settings whose web encoding was observed on a live mailbox are translated; a filter with any other setting (forwarding, starring, never-important, a size rule, …) has has_unmapped_fields true, meaning its criteria or action are incomplete here and must be checked in Gmail's settings before relying on them. Filter ids are Gmail web's own ids, not Gmail API filter ids. Continue with next_page_token until it is absent. Read-only." + " " + GM_PAGE,
+      description: "List one page of the mail filters of the signed-in Gmail mailbox, in Gmail's order: each filter's id, its criteria (from, to, subject, has_attachment, and query for \"has the words\"; \"doesn't have\" is does_not_contain_words when it is one plain word on its own and otherwise the negated group -(…) inside query, so the two are never both present) and its action as label ids to add and remove, the way the official tools express it: skip the Inbox removes INBOX, mark as read removes UNREAD, delete adds TRASH, never send to Spam removes SPAM, always mark as important adds IMPORTANT and never mark as important removes it, categorize adds a CATEGORY_ label, apply a label adds its Label_ id. Only settings whose web encoding was observed on a live mailbox are translated; a filter with any other setting (forwarding, starring, a size rule, …) has has_unmapped_fields true, meaning its criteria or action are incomplete here and must be checked in Gmail's settings before relying on them. Filter ids are Gmail web's own ids, not Gmail API filter ids. Continue with next_page_token until it is absent. Read-only." + " " + GM_PAGE,
       inputSchema: gmObject({
         page_size: { type: "integer", minimum: 1, maximum: 50, default: 20, description: "Maximum number of filters to return." },
         page_token: { type: "string", pattern: "^f[0-9]{1,6}$", description: "next_page_token of the previous call. Omit for the first page." }
@@ -831,11 +831,11 @@
         if (record[3] === 1) remove.push("UNREAD");
         if (record[6] === 1) remove.push("INBOX");
         if (record[7] === 1) add.push("TRASH");
-        if (record[9] === 2) add.push("IMPORTANT"); else if (record[9]) unmapped = true;
+        if (record[11] === 1) add.push("IMPORTANT"); else if (record[11] === 2) remove.push("IMPORTANT"); else if (record[11]) unmapped = true;
         const category = typeof record[13] === "string" ? gmLabelToApi(record[13]) : null;
         if (category) add.push(category); else if (record[13]) unmapped = true;
         // Seen only together, on a filter that both never sends to Spam and categorizes; either flag alone is not translated.
-        if (record[11] === 1 && record[12] === 1) remove.push("SPAM"); else if (record[11] || record[12]) unmapped = true;
+        if (record[9] === 2 && record[12] === 1) remove.push("SPAM"); else if (record[9] || record[12]) unmapped = true;
         for (const index of [4, 5, 8, 10, 14, 15]) {
           const value = record[index];
           if (typeof value === "string" && /^\^x_\d+$/.test(value)) add.push(gmLabelToApi(value));

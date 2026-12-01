@@ -818,11 +818,11 @@
         if (record[3] === 1) remove.push("UNREAD");
         if (record[6] === 1) remove.push("INBOX");
         if (record[7] === 1) add.push("TRASH");
-        if (record[9] === 2) add.push("IMPORTANT"); else if (record[9]) unmapped = true;
+        if (record[11] === 1) add.push("IMPORTANT"); else if (record[11] === 2) remove.push("IMPORTANT"); else if (record[11]) unmapped = true;
         const category = typeof record[13] === "string" ? gmLabelToApi(record[13]) : null;
         if (category) add.push(category); else if (record[13]) unmapped = true;
         // Seen only together, on a filter that both never sends to Spam and categorizes; either flag alone is not translated.
-        if (record[11] === 1 && record[12] === 1) remove.push("SPAM"); else if (record[11] || record[12]) unmapped = true;
+        if (record[9] === 2 && record[12] === 1) remove.push("SPAM"); else if (record[9] || record[12]) unmapped = true;
         for (const index of [4, 5, 8, 10, 14, 15]) {
           const value = record[index];
           if (typeof value === "string" && /^\^x_\d+$/.test(value)) add.push(gmLabelToApi(value));
