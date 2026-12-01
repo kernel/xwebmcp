@@ -84,135 +84,520 @@
   execute: async (input) => {
     const ORIGIN = "https://www.target.com";
     const REDSKY = "https://redsky.target.com/redsky_aggregations/v1/web/";
-    const CARTS = "https://carts.target.com/web_checkouts/v1/";
     const CHALLENGE = "Target's bot protection (PerimeterX) is blocking automated requests from this browser. A person has to complete the 'Press & hold' verification on target.com in this browser; wait a few minutes and do not retry automatically.";
-    const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
-    const cents = value => typeof value === "number" && isFinite(value) ? Math.round(value * 100) : null;
-    const decode = text => typeof text !== "string" ? null : text
-      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
-      .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&reg;/g, "\u00ae").replace(/&trade;/g, "\u2122").replace(/&nbsp;/g, " ").replace(/&ndash;/g, "–").replace(/&mdash;/g, "—").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-    const session = requireStore => {
-      // The tool runs in the page it was invoked on: only www.target.com pages carry the site's API configuration and request signing, and checkout pages are never used.
-      if (location.origin !== ORIGIN || /^\/checkout(\/|$)|^\/co-/i.test(location.pathname)) return { error: fail("wrong_page", "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed.") };
-      if (/access to this page has been denied/i.test(document.title) || document.querySelector("[id^='px-captcha']")) return { error: fail("challenge", CHALLENGE) };
-      const config = window.__CONFIG__ || {};
-      const key = typeof config.defaultServicesApiKey === "string" ? config.defaultServicesApiKey : null;
-      if (!key) return { error: fail("site_error", "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed.") };
+    const SORTS = {
+      relevance: "relevance",
+      featured: "Featured",
+      price_low_to_high: "PriceLow",
+      price_high_to_low: "PriceHigh",
+      highest_rated: "RatingHigh",
+      bestselling: "bestselling",
+      newest: "newest"
+    };
+    const fail = (kind, message) => ({
+      status: "error",
+      error_kind: kind,
+      error_message: message
+    });
+    const cents = value =>
+      typeof value === "number" && isFinite(value)
+        ? Math.round(value * 100)
+        : null;
+    const decode = text =>
+      typeof text !== "string"
+        ? null
+        : text
+            .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+            .replace(/&#x([0-9a-f]+);/gi, (_, n) =>
+              String.fromCharCode(parseInt(n, 16))
+            )
+            .replace(/&quot;/g, "\"")
+            .replace(/&apos;/g, "'")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&reg;/g, "\u00ae")
+            .replace(/&trade;/g, "\u2122")
+            .replace(/&nbsp;/g, " ")
+            .replace(/&ndash;/g, "–")
+            .replace(/&mdash;/g, "—")
+            .replace(/&amp;/g, "&")
+            .replace(/\s+/g, " ")
+            .trim();
+    const validateInput = value => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return {
+          error: fail(
+            "invalid_input",
+            "Provide query and optionally sort_by, page, limit, exclude_sponsored, facet_ids and include_facets."
+          )
+        };
+      }
+      const names = Object.keys(value);
+      const allowed = [
+        "query",
+        "sort_by",
+        "page",
+        "limit",
+        "exclude_sponsored",
+        "facet_ids",
+        "include_facets"
+      ];
+      if (names.some(name => !allowed.includes(name))) {
+        return {
+          error: fail(
+            "invalid_input",
+            "Provide query and optionally sort_by, page, limit, exclude_sponsored, facet_ids and include_facets."
+          )
+        };
+      }
+
+      const query =
+        typeof value.query === "string"
+          ? value.query.replace(/\s+/g, " ").trim()
+          : "";
+      const sortBy = value.sort_by === undefined ? "relevance" : value.sort_by;
+      const page = value.page === undefined ? 1 : value.page;
+      const limit = value.limit === undefined ? 12 : value.limit;
+      const excludeSponsored =
+        value.exclude_sponsored === undefined ? false : value.exclude_sponsored;
+      const facetIds = value.facet_ids === undefined ? [] : value.facet_ids;
+      const includeFacets =
+        value.include_facets === undefined ? false : value.include_facets;
+
+      if (!query || query.length > 200) {
+        return {
+          error: fail("invalid_input", "query must be 1 to 200 characters.")
+        };
+      }
+      if (
+        typeof sortBy !== "string" ||
+        !Object.prototype.hasOwnProperty.call(SORTS, sortBy)
+      ) {
+        return {
+          error: fail(
+            "invalid_input",
+            "sort_by must be one of " + Object.keys(SORTS).join(", ") + "."
+          )
+        };
+      }
+      if (!Number.isInteger(page) || page < 1 || page > 20) {
+        return {
+          error: fail("invalid_input", "page must be an integer from 1 to 20.")
+        };
+      }
+      if (!Number.isInteger(limit) || limit < 1 || limit > 24) {
+        return {
+          error: fail("invalid_input", "limit must be an integer from 1 to 24.")
+        };
+      }
+      if (typeof excludeSponsored !== "boolean") {
+        return {
+          error: fail(
+            "invalid_input",
+            "exclude_sponsored must be true or false."
+          )
+        };
+      }
+      if (
+        !Array.isArray(facetIds) ||
+        facetIds.length > 8 ||
+        facetIds.some(
+          id => typeof id !== "string" || !/^[a-z0-9]{3,16}$/.test(id)
+        ) ||
+        new Set(facetIds).size !== facetIds.length
+      ) {
+        return {
+          error: fail(
+            "invalid_input",
+            "facet_ids must be up to 8 distinct option ids from an include_facets response."
+          )
+        };
+      }
+      if (typeof includeFacets !== "boolean") {
+        return {
+          error: fail(
+            "invalid_input",
+            "include_facets must be true or false."
+          )
+        };
+      }
+
+      return {
+        query,
+        sortBy,
+        page,
+        limit,
+        excludeSponsored,
+        facetIds,
+        includeFacets
+      };
+    };
+    const ensureSupportedPage = () => {
+      const isCheckout = /^\/checkout(\/|$)|^\/co-/i.test(location.pathname);
+      if (location.origin !== ORIGIN || isCheckout) {
+        return fail(
+          "wrong_page",
+          "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed."
+        );
+      }
+      return null;
+    };
+    const ensureNotBlocked = () => {
+      if (
+        /access to this page has been denied/i.test(document.title) ||
+        document.querySelector("[id^='px-captcha']")
+      ) {
+        return fail("challenge", CHALLENGE);
+      }
+      return null;
+    };
+    const parseCookies = () => {
       const cookies = {};
       for (const part of document.cookie.split(";")) {
-        const at = part.indexOf("=");
-        if (at < 1) continue;
-        const name = part.slice(0, at).trim();
-        let value = part.slice(at + 1).trim();
-        try { value = decodeURIComponent(value); } catch { /* keep the raw value */ }
+        const equalsAt = part.indexOf("=");
+        if (equalsAt < 1) continue;
+        const name = part.slice(0, equalsAt).trim();
+        let value = part.slice(equalsAt + 1).trim();
+        try {
+          value = decodeURIComponent(value);
+        } catch {
+          // Keep the raw cookie value when it is not URI-encoded.
+        }
         if (!(name in cookies)) cookies[name] = value;
       }
+      return cookies;
+    };
+    const parseFiats = cookies => {
       const fiats = {};
-      for (const part of (cookies.fiatsCookie || "").split("|")) { const m = /^(DS[INZ])_(.*)$/.exec(part); if (m) fiats[m[1]] = m[2]; }
-      const place = (cookies.GuestLocation || cookies.UserLocation || "").split("|");
-      const visitorId = cookies.visitorId || "";
-      if (!visitorId) return { error: fail("site_error", "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed.") };
-      if (requireStore && !/^\d+$/.test(fiats.DSI || "")) return { error: fail("no_store", "No Target store is selected in this browser session. Choose a store on target.com yourself; these tools never change the store or address.") };
-      // Only the session-type claim of the site's token is read; the token never leaves the page.
-      let kind = null;
-      try { kind = JSON.parse(atob((cookies.idToken || "").split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sut || null; } catch { /* no token yet */ }
+      for (const part of (cookies.fiatsCookie || "").split("|")) {
+        const match = /^(DS[INZ])_(.*)$/.exec(part);
+        if (!match) continue;
+        fiats[match[1]] = match[2];
+      }
+      return fiats;
+    };
+    const readPostalCode = cookies => {
+      const parts = (cookies.GuestLocation || cookies.UserLocation || "").split("|");
+      return /^\d{5}$/.test(parts[0] || "") ? parts[0] : null;
+    };
+    const readNearbyStoreIds = storeId => {
+      if (!storeId) return [];
+      const listed =
+        ((window.__TGT_DATA__ || {}).serverLocationVariables || {}).store_ids;
+      if (typeof listed !== "string") return [storeId];
+      const storeIds = listed.split(",");
+      if (storeIds[0] !== storeId) return [storeId];
+      return storeIds.filter(id => /^\d+$/.test(id));
+    };
+    const readSessionContext = () => {
+      const pageError = ensureSupportedPage();
+      if (pageError) return { error: pageError };
+      const challengeError = ensureNotBlocked();
+      if (challengeError) return { error: challengeError };
+
+      const config = window.__CONFIG__ || {};
+      const apiKey =
+        typeof config.defaultServicesApiKey === "string"
+          ? config.defaultServicesApiKey
+          : null;
+      if (!apiKey) {
+        return {
+          error: fail(
+            "site_error",
+            "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed."
+          )
+        };
+      }
+
+      const cookies = parseCookies();
+      const fiats = parseFiats(cookies);
       const storeId = /^\d+$/.test(fiats.DSI || "") ? fiats.DSI : null;
-      const listed = ((window.__TGT_DATA__ || {}).serverLocationVariables || {}).store_ids;
-      const nearby = typeof listed === "string" && storeId && listed.split(",")[0] === storeId ? listed.split(",").filter(id => /^\d+$/.test(id)) : (storeId ? [storeId] : []);
+      if (!storeId) {
+        return {
+          error: fail(
+            "no_store",
+            "No Target store is selected in this browser session. Choose a store on target.com yourself; these tools never change the store or address."
+          )
+        };
+      }
+
+      const visitorId = cookies.visitorId || "";
+      if (!visitorId) {
+        return {
+          error: fail(
+            "site_error",
+            "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed."
+          )
+        };
+      }
+
       return {
-        key, visitorId, nearby,
-        sessionType: kind === "G" ? "guest" : kind === "R" ? "registered" : "unknown",
-        store: storeId ? { store_id: storeId, name: fiats.DSN || null, postal_code: fiats.DSZ || null } : null,
-        location: { postal_code: /^\d{5}$/.test(place[0] || "") ? place[0] : null, latitude: place[1] || null, longitude: place[2] || null, state: place[3] || null }
+        key: apiKey,
+        visitorId,
+        nearby: readNearbyStoreIds(storeId),
+        store: {
+          store_id: storeId,
+          name: fiats.DSN || null,
+          postal_code: fiats.DSZ || null
+        },
+        postalCode: readPostalCode(cookies)
       };
     };
     const call = async (url, method, body) => {
       const headers = { accept: "application/json" };
       if (body !== undefined) headers["content-type"] = "application/json";
-      if (url.indexOf("https://carts.target.com/") === 0) headers["x-application-name"] = "web";
-      const res = await fetch(url, { method: method || "GET", credentials: "include", headers, body: body === undefined ? undefined : JSON.stringify(body) });
-      const text = await res.text();
+      const response = await fetch(url, {
+        method: method || "GET",
+        credentials: "include",
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      const text = await response.text();
       let json = null;
-      try { json = text ? JSON.parse(text) : null; } catch { /* block pages are HTML */ }
-      return { status: res.status, json, challenge: json === null && /access to this page has been denied|perimeterx|px-captcha/i.test(text) };
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch {
+        json = null;
+      }
+      return {
+        status: response.status,
+        json,
+        challenge:
+          json === null &&
+          /access to this page has been denied|perimeterx|px-captcha/i.test(text)
+      };
     };
-    const blocked = r => r.challenge || r.status === 435 || r.status === 429 || (r.status === 403 && !r.json);
+    const blocked = result =>
+      result.challenge ||
+      result.status === 435 ||
+      result.status === 429 ||
+      (result.status === 403 && !result.json);
     const siteMessage = json => {
       if (!json || typeof json !== "object") return null;
-      const list = [].concat(json.errors || [], json.alerts || []).map(e => e && (e.message || e.alert_message || e.code || e.alert_code)).filter(m => typeof m === "string");
-      return list.length ? list.join("; ").slice(0, 300) : typeof json.message === "string" ? json.message.slice(0, 300) : null;
+      const messages = []
+        .concat(json.errors || [], json.alerts || [])
+        .map(entry =>
+          entry &&
+          (entry.message ||
+            entry.alert_message ||
+            entry.code ||
+            entry.alert_code)
+        )
+        .filter(message => typeof message === "string");
+      if (messages.length) return messages.join("; ").slice(0, 300);
+      return typeof json.message === "string"
+        ? json.message.slice(0, 300)
+        : null;
     };
     const redsky = async (path, params) => {
       const url = new URL(REDSKY + path);
-      for (const [name, value] of Object.entries(params)) if (value !== null && value !== undefined && value !== "") url.searchParams.set(name, String(value));
-      const r = await call(url.toString());
-      if (blocked(r)) return { error: fail("challenge", CHALLENGE) };
-      return r;
+      for (const [name, value] of Object.entries(params)) {
+        if (value === null || value === undefined || value === "") continue;
+        url.searchParams.set(name, String(value));
+      }
+      const result = await call(url.toString());
+      if (blocked(result)) return { error: fail("challenge", CHALLENGE) };
+      return result;
     };
-    const SORTS = { relevance: "relevance", featured: "Featured", price_low_to_high: "PriceLow", price_high_to_low: "PriceHigh", highest_rated: "RatingHigh", bestselling: "bestselling", newest: "newest" };
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(k => !["query", "sort_by", "page", "limit", "exclude_sponsored", "facet_ids", "include_facets"].includes(k))) return fail("invalid_input", "Provide query and optionally sort_by, page, limit, exclude_sponsored, facet_ids and include_facets.");
-    const query = typeof input.query === "string" ? input.query.replace(/\s+/g, " ").trim() : "";
-    const sortBy = input.sort_by === undefined ? "relevance" : input.sort_by;
-    const page = input.page === undefined ? 1 : input.page;
-    const limit = input.limit === undefined ? 12 : input.limit;
-    const excludeSponsored = input.exclude_sponsored === undefined ? false : input.exclude_sponsored;
-    if (!query || query.length > 200) return fail("invalid_input", "query must be 1 to 200 characters.");
-    if (typeof sortBy !== "string" || !Object.prototype.hasOwnProperty.call(SORTS, sortBy)) return fail("invalid_input", "sort_by must be one of " + Object.keys(SORTS).join(", ") + ".");
-    if (!Number.isInteger(page) || page < 1 || page > 20) return fail("invalid_input", "page must be an integer from 1 to 20.");
-    if (!Number.isInteger(limit) || limit < 1 || limit > 24) return fail("invalid_input", "limit must be an integer from 1 to 24.");
-    if (typeof excludeSponsored !== "boolean") return fail("invalid_input", "exclude_sponsored must be true or false.");
-    const facetIds = input.facet_ids === undefined ? [] : input.facet_ids;
-    const includeFacets = input.include_facets === undefined ? false : input.include_facets;
-    if (!Array.isArray(facetIds) || facetIds.length > 8 || facetIds.some(id => typeof id !== "string" || !/^[a-z0-9]{3,16}$/.test(id)) || new Set(facetIds).size !== facetIds.length) return fail("invalid_input", "facet_ids must be up to 8 distinct option ids from an include_facets response.");
-    if (typeof includeFacets !== "boolean") return fail("invalid_input", "include_facets must be true or false.");
-    try {
-      const ctx = session(true);
-      if (ctx.error) return ctx.error;
-      const offset = (page - 1) * 24;
-      // The same request the site's results grid makes, including its sponsored placements and purchasability filter.
-      const r = await redsky("plp_search_v2", {
-        key: ctx.key, channel: "WEB", count: 24, default_purchasability_filter: "true", include_sponsored: "true", keyword: query, offset,
-        page: "/s/" + query, platform: "desktop", pricing_store_id: ctx.store.store_id, store_ids: ctx.nearby.join(","),
-        scheduled_delivery_store_id: ctx.store.store_id, visitor_id: ctx.visitorId, zip: ctx.location.postal_code || ctx.store.postal_code, sort_by: SORTS[sortBy],
-        faceted_value: facetIds.join("Z")
-      });
-      if (r.error) return r.error;
-      const search = r.json && r.json.data && r.json.data.search;
-      if (r.status === 404 || (r.status < 300 && !search)) return { status: "no_results", query, sort_by: sortBy, page, total_results: 0, store: ctx.store, facet_ids: facetIds };
-      if (r.status === 400 && facetIds.length) return fail("invalid_input", "Target rejected the search; check that every facet_ids value came from include_facets for this query.");
-      if (r.status >= 300 || !search) return fail("site_error", "Target search answered HTTP " + r.status + (siteMessage(r.json) ? ": " + siteMessage(r.json) : "") + ".");
-      const meta = (search.search_response || {}).metadata || {};
-      const total = Number.isInteger(meta.total_results) ? meta.total_results : null;
+    const searchParams = ({ context, query, sortBy, page, facetIds }) => ({
+      key: context.key,
+      channel: "WEB",
+      count: 24,
+      default_purchasability_filter: "true",
+      include_sponsored: "true",
+      keyword: query,
+      offset: (page - 1) * 24,
+      page: "/s/" + query,
+      platform: "desktop",
+      pricing_store_id: context.store.store_id,
+      store_ids: context.nearby.join(","),
+      scheduled_delivery_store_id: context.store.store_id,
+      visitor_id: context.visitorId,
+      zip: context.postalCode || context.store.postal_code,
+      sort_by: SORTS[sortBy],
+      faceted_value: facetIds.join("Z")
+    });
+    const priceFields = price => {
+      const priceText =
+        typeof price.formatted_current_price === "string"
+          ? price.formatted_current_price
+          : null;
+      const firstAmount = priceText
+        ? /\$([\d,]+(?:\.\d{1,2})?)/.exec(priceText)
+        : null;
+      return {
+        price_cents:
+          cents(price.current_retail ?? price.current_retail_min) ??
+          (firstAmount
+            ? Math.round(Number(firstAmount[1].replace(/,/g, "")) * 100)
+            : null),
+        price_text: priceText,
+        price_type: price.formatted_current_price_type || null,
+        regular_price_cents: cents(price.reg_retail ?? price.reg_retail_min)
+      };
+    };
+    const variationThemes = product =>
+      ((product.variation_summary || {}).themes || [])
+        .map(theme => theme && theme.name)
+        .filter(name => typeof name === "string");
+    const productResult = (product, index, offset, returnedCount) => {
+      if (!product || !/^\d+$/.test(String(product.tcin || "")) || !product.item) {
+        return null;
+      }
+      const item = product.item;
+      const price = priceFields(product.price || {});
+      const rating =
+        ((product.ratings_and_reviews ||
+          (product.parent || {}).ratings_and_reviews || {}).statistics || {})
+          .rating || {};
+      const themes = variationThemes(product);
+      const enrichment = item.enrichment || {};
+      return {
+        rank: returnedCount + 1,
+        site_position: offset + index + 1,
+        tcin: String(product.tcin),
+        parent_tcin:
+          product.parent && product.parent.tcin
+            ? String(product.parent.tcin)
+            : null,
+        title: decode((item.product_description || {}).title) || "Untitled item",
+        brand: decode((item.primary_brand || {}).name) || null,
+        url: enrichment.buy_url || null,
+        image_url: ((enrichment.image_info || {}).primary_image || {}).url || null,
+        price_cents: price.price_cents,
+        price_text: price.price_text,
+        price_type: price.price_type,
+        regular_price_cents: price.regular_price_cents,
+        rating_average: typeof rating.average === "number" ? rating.average : null,
+        rating_count: Number.isInteger(rating.count) ? rating.count : null,
+        sponsored: !!product.is_sponsored_sku,
+        has_variations: !!product.parent || themes.length > 0,
+        variation_themes: themes,
+        is_marketplace: !!(item.fulfillment || {}).is_marketplace
+      };
+    };
+    const productsFrom = (search, offset, limit, excludeSponsored) => {
       const products = [];
-      (Array.isArray(search.products) ? search.products : []).forEach((p, index) => {
-        const item = p && p.item;
-        if (!p || !/^\d+$/.test(String(p.tcin || "")) || !item) return;
-        const sponsored = !!p.is_sponsored_sku;
-        if ((sponsored && excludeSponsored) || products.length >= limit) return;
-        const price = p.price || {};
-        const text = typeof price.formatted_current_price === "string" ? price.formatted_current_price : null;
-        const first = text ? /\$([\d,]+(?:\.\d{1,2})?)/.exec(text) : null;
-        const rating = ((p.ratings_and_reviews || (p.parent || {}).ratings_and_reviews || {}).statistics || {}).rating || {};
-        const themes = ((p.variation_summary || {}).themes || []).map(t => t && t.name).filter(n => typeof n === "string");
-        const enrichment = item.enrichment || {};
-        products.push({
-          rank: products.length + 1, site_position: offset + index + 1, tcin: String(p.tcin), parent_tcin: p.parent && p.parent.tcin ? String(p.parent.tcin) : null,
-          title: decode((item.product_description || {}).title) || "Untitled item", brand: decode((item.primary_brand || {}).name) || null,
-          url: enrichment.buy_url || null, image_url: ((enrichment.image_info || {}).primary_image || {}).url || null,
-          price_cents: cents(price.current_retail ?? price.current_retail_min) ?? (first ? Math.round(Number(first[1].replace(/,/g, "")) * 100) : null),
-          price_text: text, price_type: price.formatted_current_price_type || null, regular_price_cents: cents(price.reg_retail ?? price.reg_retail_min),
-          rating_average: typeof rating.average === "number" ? rating.average : null, rating_count: Number.isInteger(rating.count) ? rating.count : null,
-          sponsored, has_variations: !!p.parent || themes.length > 0, variation_themes: themes, is_marketplace: !!(item.fulfillment || {}).is_marketplace
-        });
+      const list = Array.isArray(search.products) ? search.products : [];
+      list.forEach((product, index) => {
+        const result = productResult(product, index, offset, products.length);
+        if (!result) return;
+        if (result.sponsored && excludeSponsored) return;
+        if (products.length >= limit) return;
+        products.push(result);
       });
-      if (!products.length) return { status: "no_results", query, sort_by: sortBy, page, total_results: total, store: ctx.store, facet_ids: facetIds };
-      const facets = includeFacets ? ((search.search_response || {}).facet_list || []).filter(f => f && typeof f.display_name === "string" && Array.isArray(f.options)).map(f => ({
-        name: decode(f.display_name),
-        options: f.options.filter(o => o && typeof o.id === "string").slice(0, 40).map(o => ({ id: o.id, name: decode(o.display_name || o.value || o.id) }))
-      })) : null;
-      return { status: "ok", query, sort_by: sortBy, page, total_results: total, total_pages: Number.isInteger(meta.total_pages) ? meta.total_pages : null, store: ctx.store, facet_ids: facetIds, facets, products };
+      return products;
+    };
+    const facetsFrom = search =>
+      ((search.search_response || {}).facet_list || [])
+        .filter(
+          facet =>
+            facet &&
+            typeof facet.display_name === "string" &&
+            Array.isArray(facet.options)
+        )
+        .map(facet => ({
+          name: decode(facet.display_name),
+          options: facet.options
+            .filter(option => option && typeof option.id === "string")
+            .slice(0, 40)
+            .map(option => ({
+              id: option.id,
+              name: decode(option.display_name || option.value || option.id)
+            }))
+        }));
+
+    const parsed = validateInput(input);
+    if (parsed.error) return parsed.error;
+
+    try {
+      const context = readSessionContext();
+      if (context.error) return context.error;
+
+      const offset = (parsed.page - 1) * 24;
+      const result = await redsky(
+        "plp_search_v2",
+        searchParams({
+          context,
+          query: parsed.query,
+          sortBy: parsed.sortBy,
+          page: parsed.page,
+          facetIds: parsed.facetIds
+        })
+      );
+      if (result.error) return result.error;
+
+      const search = result.json && result.json.data && result.json.data.search;
+      if (result.status === 404 || (result.status < 300 && !search)) {
+        return {
+          status: "no_results",
+          query: parsed.query,
+          sort_by: parsed.sortBy,
+          page: parsed.page,
+          total_results: 0,
+          store: context.store,
+          facet_ids: parsed.facetIds
+        };
+      }
+      if (result.status === 400 && parsed.facetIds.length) {
+        return fail(
+          "invalid_input",
+          "Target rejected the search; check that every facet_ids value came from include_facets for this query."
+        );
+      }
+      if (result.status >= 300 || !search) {
+        return fail(
+          "site_error",
+          "Target search answered HTTP " +
+            result.status +
+            (siteMessage(result.json) ? ": " + siteMessage(result.json) : "") +
+            "."
+        );
+      }
+
+      const metadata = (search.search_response || {}).metadata || {};
+      const totalResults = Number.isInteger(metadata.total_results)
+        ? metadata.total_results
+        : null;
+      const products = productsFrom(
+        search,
+        offset,
+        parsed.limit,
+        parsed.excludeSponsored
+      );
+      if (!products.length) {
+        return {
+          status: "no_results",
+          query: parsed.query,
+          sort_by: parsed.sortBy,
+          page: parsed.page,
+          total_results: totalResults,
+          store: context.store,
+          facet_ids: parsed.facetIds
+        };
+      }
+
+      return {
+        status: "ok",
+        query: parsed.query,
+        sort_by: parsed.sortBy,
+        page: parsed.page,
+        total_results: totalResults,
+        total_pages: Number.isInteger(metadata.total_pages)
+          ? metadata.total_pages
+          : null,
+        store: context.store,
+        facet_ids: parsed.facetIds,
+        facets: parsed.includeFacets ? facetsFrom(search) : null,
+        products
+      };
     } catch (error) {
-      return fail("site_error", "Request failed: " + (error && error.message ? error.message : String(error)) + "");
+      return fail(
+        "site_error",
+        "Request failed: " +
+          (error && error.message ? error.message : String(error)) +
+          ""
+      );
     }
   }
 }]
