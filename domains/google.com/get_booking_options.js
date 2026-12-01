@@ -870,63 +870,172 @@
       // @xwebmcp-end
       // Every result is bounded to the API's response size.
       return gfFit(await (async () => {
-        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-        const visible = (e) => !!e && e.getClientRects().length > 0;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const visible = element => !!element && element.getClientRects().length > 0;
         const url = location.href;
         const guide = async () => {
-          const { envelope } = await gfEnvelope(await gfSettle({ settle_by_ms: Date.now() + 1500 }), { self: "get_booking_options", status: "ok", message: "", flights: false });
-          return { page: envelope.page, registered_tools: envelope.registered_tools, available_actions: envelope.available_actions, next_steps: envelope.next_steps };
+          const settled = await gfSettle({ settle_by_ms: Date.now() + 1500 });
+          const { envelope } = await gfEnvelope(settled, {
+            self: "get_booking_options",
+            status: "ok",
+            message: "",
+            flights: false
+          });
+          return {
+            page: envelope.page,
+            registered_tools: envelope.registered_tools,
+            available_actions: envelope.available_actions,
+            next_steps: envelope.next_steps
+          };
         };
-        const unexpected = Object.keys(input || {});
-        if (unexpected.length) return { status: "invalid_input", error_message: "Unexpected input: " + unexpected.join(", ") + ". get_booking_options takes no input; continue_to_airline takes seller, fare_name and expected_price.", url, ...await guide() };
-        const all = gfContinueButtons;
-        const until = Date.now() + 15000;
-        while (!all().some(visible) && Date.now() < until) await sleep(300);
-        if (!all().some(visible)) {
-          return { status: "not_ready", error_message: "No booking options are visible yet. Call get_page_context with wait_for_settled_seconds, then try again.", url, ...await guide() };
-        }
-        const parse = gfBookingLabel;
-        const ownText = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("");
-        const options = all().map((button) => {
-          const aria = button.getAttribute("aria-label");
-          const parsed = parse(aria) || { seller: aria.replace(/^Continue to book with /, ""), fare_name: null, sold_by_airline: false, separate_tickets: false, price: null, currency_label: null, note: null };
+        const ownText = element => [...element.childNodes]
+          .filter(node => node.nodeType === 3)
+          .map(node => node.textContent)
+          .join("");
+        const normalizeText = value => value.replace(/\s+/g, " ").trim();
+        const optionButtons = () => gfContinueButtons();
+        const visibleOptionButtons = buttons => buttons.filter(visible);
+        const fallbackOption = aria => ({
+          // Fallback for unexpected Google labels: keep the raw seller text rather than inventing fare details.
+          seller: (aria || "Unknown seller").replace(/^Continue to book with /, "") || "Unknown seller",
+          fare_name: null,
+          sold_by_airline: false,
+          separate_tickets: false,
+          price: null,
+          currency_label: null,
+          note: null
+        });
+        const findOptionCard = button => {
           let card = button;
           for (let i = 0; i < 8 && card.parentElement; i++) {
             const parent = card.parentElement;
-            if (parent.querySelectorAll('button[aria-label^="Continue to book with"]').length > 1) break;
+            const continueButtons = parent.querySelectorAll('button[aria-label^="Continue to book with"]').length;
+            if (continueButtons > 1) {
+              break;
+            }
             card = parent;
           }
-          const collapsed = !visible(button);
-          // Elements that hold text directly, not innerText: collapsed cards have no layout, so their innerText has no line breaks.
-          const lines = [...card.querySelectorAll("div, span, h3, li, p")].filter((e) => ownText(e).trim()).map((e) => e.textContent.replace(/\s+/g, " ").trim());
-          const carry = lines.find((l) => /carry-on/i.test(l)) || null;
-          const checked = lines.find((l) => /checked bag/i.test(l)) || null;
-          const features = [...new Set(lines.filter((l) => l !== parsed.fare_name && !/carry-on|checked bag/i.test(l) && !/^\$|^Continue$|^View options$|^Book with |^[\d,.]+ [A-Z]{3}$/.test(l)))];
-          const separately = lines.find((l) => /separate tickets/i.test(l));
+          return card;
+        };
+        const collectCardLines = card => {
+          if (!card) {
+            return [];
+          }
+          // Elements that hold text directly, not innerText: collapsed cards have no layout,
+          // so their innerText has no line breaks.
+          return [...card.querySelectorAll("div, span, h3, li, p")]
+            .filter(element => ownText(element).trim())
+            .map(element => normalizeText(element.textContent));
+        };
+        const isBagLine = line => /carry-on|checked bag/i.test(line);
+        const isFeatureLine = (line, parsed) => {
+          if (line === parsed.fare_name) {
+            return false;
+          }
+          if (isBagLine(line)) {
+            return false;
+          }
+          return !/^\$|^Continue$|^View options$|^Book with |^[\d,.]+ [A-Z]{3}$/.test(line);
+        };
+        const deriveBagFields = lines => {
+          const carryOn = lines.find(line => /carry-on/i.test(line)) || null;
+          const checkedBag = lines.find(line => /checked bag/i.test(line)) || null;
+          return {
+            carry_on: carryOn,
+            carry_on_included: carryOn ? !/^no\b|fee|costs|not included|\$/i.test(carryOn) : null,
+            checked_bag: checkedBag
+          };
+        };
+        const deriveFeatures = (lines, parsed) => {
+          if (!parsed.fare_name) {
+            return [];
+          }
+          return [...new Set(lines.filter(line => isFeatureLine(line, parsed)))];
+        };
+        const buildOption = button => {
+          const aria = button?.getAttribute("aria-label") || "";
+          const parsed = gfBookingLabel(aria) || fallbackOption(aria);
+          const card = findOptionCard(button);
+          const lines = collectCardLines(card);
+          const separateTicketsNote = lines.find(line => /separate tickets/i.test(line));
           return {
             ...parsed,
-            separate_tickets: parsed.separate_tickets || !!separately,
-            note: parsed.note || separately || null,
-            collapsed,
-            carry_on: carry,
-            carry_on_included: carry ? !/^no\b|fee|costs|not included|\$/i.test(carry) : null,
-            checked_bag: checked,
-            features: parsed.fare_name ? features : []
+            separate_tickets: parsed.separate_tickets || !!separateTicketsNote,
+            note: parsed.note || separateTicketsNote || null,
+            collapsed: !visible(button),
+            ...deriveBagFields(lines),
+            features: deriveFeatures(lines, parsed)
           };
-        });
-        const selected = [...document.querySelectorAll('[aria-label*="Leaves "]')]
-          .filter(visible).map((e) => e.getAttribute("aria-label").replace(/\s+/g, " ").replace(/^Flight details\.\s*/i, "").replace(/\s*(Select flight|Change flight)\s*$/i, "").slice(0, 300))
-          .filter((s, i, a) => a.indexOf(s) === i).slice(0, 4);
-        // Itinerary-level bag text comes before Google's "Booking options" heading; without the heading, it is text outside
-        // every option card (no ancestor holds exactly one Continue button), which misses pages with a single option.
-        const continueCount = (e) => e.querySelectorAll('button[aria-label^="Continue to book with"]').length;
-        const inCard = (e) => { for (let a = e.parentElement; a; a = a.parentElement) { const n = continueCount(a); if (n) return n === 1; } return false; };
-        const ordered = [...document.body.querySelectorAll("div, span, li, p, h2, h3")];
-        const heading = ordered.findIndex((e) => /^Booking options$/i.test(ownText(e).trim()));
-        const bagInfo = [...new Set((heading < 0 ? ordered.filter((e) => !inCard(e)) : ordered.slice(0, heading))
-          .filter((e) => visible(e) && /carry-on|checked bag|bag fee info/i.test(ownText(e)))
-          .map((e) => e.textContent.replace(/\s+/g, " ").trim()))];
-        return { status: "ok", selected_flights: selected, bag_info: bagInfo, options, url, ...await guide() };
+        };
+        const readSelectedFlights = () => [...document.querySelectorAll('[aria-label*="Leaves "]')]
+          .filter(visible)
+          .map(element => normalizeText(element.getAttribute("aria-label"))
+            .replace(/^Flight details\.\s*/i, "")
+            .replace(/\s*(Select flight|Change flight)\s*$/i, "")
+            .slice(0, 300))
+          .filter((value, index, values) => values.indexOf(value) === index)
+          .slice(0, 4);
+        const continueCount = element => element.querySelectorAll('button[aria-label^="Continue to book with"]').length;
+        const isOutsideOptionCard = element => {
+          for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+            const count = continueCount(ancestor);
+            if (count) {
+              return count !== 1;
+            }
+          }
+          return true;
+        };
+        const collectBagInfo = () => {
+          // Itinerary-level bag text comes before Google's "Booking options" heading; without the heading,
+          // it is text outside every option card (no ancestor holds exactly one Continue button), which
+          // misses pages with a single option.
+          const ordered = [...document.body.querySelectorAll("div, span, li, p, h2, h3")];
+          const headingIndex = ordered.findIndex(element => /^Booking options$/i.test(ownText(element).trim()));
+          const bagTextRegion = headingIndex < 0
+            ? ordered.filter(element => isOutsideOptionCard(element))
+            : ordered.slice(0, headingIndex);
+          return [...new Set(
+            bagTextRegion
+              .filter(element => visible(element) && /carry-on|checked bag|bag fee info/i.test(ownText(element)))
+              .map(element => normalizeText(element.textContent))
+          )];
+        };
+        const invalidInput = Object.keys(input || {});
+        if (invalidInput.length) {
+          return {
+            status: "invalid_input",
+            error_message: "Unexpected input: " + invalidInput.join(", ") + ". get_booking_options takes no input; continue_to_airline takes seller, fare_name and expected_price.",
+            url,
+            ...await guide()
+          };
+        }
+
+        const until = Date.now() + 15000;
+        let buttons = optionButtons();
+        let visibleButtons = visibleOptionButtons(buttons);
+        while (!visibleButtons.length && Date.now() < until) {
+          await sleep(300);
+          buttons = optionButtons();
+          visibleButtons = visibleOptionButtons(buttons);
+        }
+        if (!visibleButtons.length) {
+          return {
+            status: "not_ready",
+            error_message: "No booking options are visible yet. Call get_page_context with wait_for_settled_seconds, then try again.",
+            url,
+            ...await guide()
+          };
+        }
+
+        const finalButtons = optionButtons();
+        return {
+          status: "ok",
+          selected_flights: readSelectedFlights(),
+          bag_info: collectBagInfo(),
+          options: finalButtons.map(buildOption),
+          url,
+          ...await guide()
+        };
       })());
     }
   }];

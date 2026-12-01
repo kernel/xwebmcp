@@ -898,43 +898,144 @@
         const args = input || {};
         const self = "select_flight";
         const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-        const describe = s => ({
-          page: s.page_type === "booking_options" ? "booking" : /^\/travel\/flights\/search/.test(location.pathname) ? "results" : "other",
-          leg: s.leg, state: s.state, selected_flight_numbers: (s.search?.legs || []).map(l => gfFlightNumbers(l.selected))
+        const formatFlightNumbers = selected => gfFlightNumbers(selected).join(", ");
+        const formatSelection = legs => legs.map(selected => formatFlightNumbers(selected) || "nothing").join(" / ");
+        const currentState = s => ({
+          page: s.page_type === "booking_options"
+            ? "booking"
+            : /^\/travel\/flights\/search/.test(location.pathname)
+              ? "results"
+              : "other",
+          leg: s.leg,
+          state: s.state,
+          selected_flight_numbers: (s.search?.legs || []).map(leg => gfFlightNumbers(leg.selected))
         });
+        const currentPrice = priceNow => priceNow && {
+          amount: priceNow[0],
+          currency_label: priceNow[1]
+        };
         // Guidance for the state the page is in when this call returns.
         const guide = async (s, focus = {}) => {
-          const { envelope } = await gfEnvelope(s, { self, status: "ok", message: "", flights: false, ...focus });
-          return { registered_tools: envelope.registered_tools, available_actions: envelope.available_actions, next_steps: envelope.next_steps };
+          const { envelope } = await gfEnvelope(s, {
+            self,
+            status: "ok",
+            message: "",
+            flights: false,
+            ...focus
+          });
+          return {
+            registered_tools: envelope.registered_tools,
+            available_actions: envelope.available_actions,
+            next_steps: envelope.next_steps
+          };
         };
-        const refuse = async (status, error_message, s, extra = {}, focus = {}) => ({ status, clicked: false, error_message, url: location.href, current: s ? describe(s) : null, ...extra, ...await guide(s || await gfSettle({ settle_by_ms: Date.now() + 5000 }), focus) });
-
-        const unexpected = Object.keys(args).filter(k => !["selection_ref", "expected_leg"].includes(k));
-        if (unexpected.length) return refuse("invalid_input", "Unexpected input: " + unexpected.join(", ") + ". Pass selection_ref from list_flights and expected_leg; row indexes are not accepted.", null);
-        if (!["departing", "returning"].includes(args.expected_leg)) return refuse("invalid_input", "expected_leg must be departing or returning.", null);
-        const ref = gfDecodeRef(args.selection_ref);
-        if (!ref) return refuse("invalid_input", "selection_ref is not a valid, complete reference from list_flights or another results tool (it may have been truncated or edited).", null);
-        if (ref.leg !== args.expected_leg) return refuse("wrong_leg", "selection_ref is for the " + ref.leg + " leg, but expected_leg is " + args.expected_leg + ". Nothing was clicked.", null);
+        const refuse = async (status, error_message, s, extra = {}, focus = {}) => {
+          const guidanceState = s || await gfSettle({ settle_by_ms: Date.now() + 5000 });
+          return {
+            status,
+            clicked: false,
+            error_message,
+            url: location.href,
+            current: s ? currentState(s) : null,
+            ...extra,
+            ...await guide(guidanceState, focus)
+          };
+        };
+        const validateInput = () => {
+          const unexpected = Object.keys(args).filter(key => !["selection_ref", "expected_leg"].includes(key));
+          if (unexpected.length) {
+            return {
+              status: "invalid_input",
+              error_message: "Unexpected input: " + unexpected.join(", ") + ". Pass selection_ref from list_flights and expected_leg; row indexes are not accepted."
+            };
+          }
+          if (!["departing", "returning"].includes(args.expected_leg)) {
+            return {
+              status: "invalid_input",
+              error_message: "expected_leg must be departing or returning."
+            };
+          }
+          const ref = gfDecodeRef(args.selection_ref);
+          if (!ref) {
+            return {
+              status: "invalid_input",
+              error_message: "selection_ref is not a valid, complete reference from list_flights or another results tool (it may have been truncated or edited)."
+            };
+          }
+          if (ref.leg !== args.expected_leg) {
+            return {
+              status: "wrong_leg",
+              error_message: "selection_ref is for the " + ref.leg + " leg, but expected_leg is " + args.expected_leg + ". Nothing was clicked."
+            };
+          }
+          return { ref };
+        };
+        const inputCheck = validateInput();
+        if (!inputCheck.ref) {
+          return refuse(inputCheck.status, inputCheck.error_message, null);
+        }
+        const { ref } = inputCheck;
 
         const read = await gfRead({ self, settle_by_ms: Date.now() + 12000, flights: false });
         const s = read.snapshot;
-        if (s.state === "not_results_page" || s.state === "booking" || s.page_type === "booking_options") return refuse("wrong_page", "This is not a Google Flights results page. Nothing was clicked.", s);
-        if (s.state === "unsupported") return refuse("wrong_page", "Unsupported results page (" + s.reasons.join(", ") + "). Nothing was clicked.", s);
-        if (!s.settled || (s.state !== "results" && s.state !== "no_results")) return refuse("not_ready", "The results are still loading (" + (s.reasons.join(", ") || "changing") + "). Nothing was clicked; call list_flights to wait for a settled list.", s);
-        if (!same(gfSearchContext(s.search), ref.search)) return refuse("wrong_search", "selection_ref belongs to a different search (route, dates, travelers, cabin or trip type) than this page. Nothing was clicked.", s);
-        if (s.leg !== args.expected_leg) return refuse("wrong_leg", "The page shows " + s.leg + " flights, not " + args.expected_leg + ". Nothing was clicked; call list_flights to see the current leg.", s);
-        if (ref.leg === "returning" && !same(s.search.legs[0].selected, ref.outbound)) return refuse("outbound_mismatch", "The departing flight chosen on this page (" + gfFlightNumbers(s.search.legs[0].selected).join(", ") + ") is not the one this returning reference was listed for (" + gfFlightNumbers(ref.outbound).join(", ") + "). Nothing was clicked.", s);
-        const found = read.rows.filter(r => r.key === gfRefKey(ref));
-        if (!found.length) {
-          const readable = read.rows.filter(r => r.key).length, unreadable = read.rows.length - readable;
-          return refuse("not_found", "The itinerary " + gfFlightNumbers(ref.itinerary).join(", ") + " departing " + ref.departure + " is not among the " + readable + " readable rows Google renders now" + (unreadable ? " (" + unreadable + " rows unreadable)" : "") + "." + (s.controls.more ? " Google collapses more rows behind 'View more flights'; call show_more_flights, then list_flights for its current selection_ref." : " It may have been filtered out or replaced; call list_flights for current references.") + " Nothing was clicked.", s, {}, { prefer: ["show_more_flights", "list_flights"] });
+        if (s.state === "not_results_page" || s.state === "booking" || s.page_type === "booking_options") {
+          return refuse("wrong_page", "This is not a Google Flights results page. Nothing was clicked.", s);
         }
-        if (found.length > 1) return refuse("ambiguous", "The itinerary appears in " + found.length + " rows; refusing to guess. Nothing was clicked.", s);
+        if (s.state === "unsupported") {
+          return refuse("wrong_page", "Unsupported results page (" + s.reasons.join(", ") + "). Nothing was clicked.", s);
+        }
+        if (!s.settled || (s.state !== "results" && s.state !== "no_results")) {
+          return refuse("not_ready", "The results are still loading (" + (s.reasons.join(", ") || "changing") + "). Nothing was clicked; call list_flights to wait for a settled list.", s);
+        }
+        if (!same(gfSearchContext(s.search), ref.search)) {
+          return refuse("wrong_search", "selection_ref belongs to a different search (route, dates, travelers, cabin or trip type) than this page. Nothing was clicked.", s);
+        }
+        if (s.leg !== args.expected_leg) {
+          return refuse("wrong_leg", "The page shows " + s.leg + " flights, not " + args.expected_leg + ". Nothing was clicked; call list_flights to see the current leg.", s);
+        }
+        if (ref.leg === "returning" && !same(s.search.legs[0].selected, ref.outbound)) {
+          const selectedOutbound = formatFlightNumbers(s.search.legs[0].selected);
+          const expectedOutbound = formatFlightNumbers(ref.outbound);
+          return refuse("outbound_mismatch", "The departing flight chosen on this page (" + selectedOutbound + ") is not the one this returning reference was listed for (" + expectedOutbound + "). Nothing was clicked.", s);
+        }
+
+        const found = read.rows.filter(row => row.key === gfRefKey(ref));
+        if (!found.length) {
+          const readable = read.rows.filter(row => row.key).length;
+          const unreadable = read.rows.length - readable;
+          const unreadableNote = unreadable ? " (" + unreadable + " rows unreadable)" : "";
+          const recovery = s.controls.more
+            ? " Google collapses more rows behind 'View more flights'; call show_more_flights, then list_flights for its current selection_ref."
+            : " It may have been filtered out or replaced; call list_flights for current references.";
+          return refuse(
+            "not_found",
+            "The itinerary " + formatFlightNumbers(ref.itinerary) + " departing " + ref.departure + " is not among the " + readable + " readable rows Google renders now" + unreadableNote + "." + recovery + " Nothing was clicked.",
+            s,
+            {},
+            { prefer: ["show_more_flights", "list_flights"] }
+          );
+        }
+        if (found.length > 1) {
+          return refuse("ambiguous", "The itinerary appears in " + found.length + " rows; refusing to guess. Nothing was clicked.", s);
+        }
+
         const flight = found[0];
         const priceNow = flight.price ? [flight.price.amount, flight.price.currency_label] : null;
         if (!same(priceNow, ref.price)) {
-          return refuse("price_changed", "Google now shows " + (priceNow ? priceNow.join(" ") : "no price") + " instead of " + (ref.price ? ref.price.join(" ") : "no price") + " for this itinerary. Nothing was clicked; confirm the new price, then call again with the returned selection_ref.", s, { current_price: priceNow && { amount: priceNow[0], currency_label: priceNow[1] }, selection_ref: flight.selection_ref }, { prefer: ["select_flight"], example_key: flight.key });
+          const currentPriceText = priceNow ? priceNow.join(" ") : "no price";
+          const referencedPriceText = ref.price ? ref.price.join(" ") : "no price";
+          return refuse(
+            "price_changed",
+            "Google now shows " + currentPriceText + " instead of " + referencedPriceText + " for this itinerary. Nothing was clicked; confirm the new price, then call again with the returned selection_ref.",
+            s,
+            {
+              current_price: currentPrice(priceNow),
+              selection_ref: flight.selection_ref
+            },
+            { prefer: ["select_flight"], example_key: flight.key }
+          );
         }
+
         const node = flight.node;
         if (!node || !node.isConnected || !gfVisible(node) || gfLabel(node).slice(0, 500) !== flight.summary) {
           return refuse("not_ready", "The row changed while it was being checked. Nothing was clicked; call list_flights again.", s);
@@ -943,35 +1044,110 @@
         const toBooking = s.search.trip_type === "one_way" || ref.leg === "returning";
         // The returning page already records the departing flight, so only a choice on this leg counts as Google's response.
         const legIndex = ref.leg === "returning" ? 1 : 0;
-        const expected = ref.leg === "returning" ? [ref.outbound, ref.itinerary] : [ref.itinerary];
-        const chosen = flight.summary.replace(/\s*Select flight\s*$/, "").slice(0, 400);
-        const selectedBase = { status: "selected", leg: ref.leg, clicked: true, selection_ref: args.selection_ref, chosen, flight_numbers: flight.flight_numbers, departure_local: flight.departure_local, arrival_local: flight.arrival_local, price: priceNow && { amount: priceNow[0], currency_label: priceNow[1] } };
+        const expected = ref.leg === "returning"
+          ? [ref.outbound, ref.itinerary]
+          : [ref.itinerary];
+        const selectedBase = {
+          status: "selected",
+          leg: ref.leg,
+          clicked: true,
+          selection_ref: args.selection_ref,
+          chosen: flight.summary.replace(/\s*Select flight\s*$/, "").slice(0, 400),
+          flight_numbers: flight.flight_numbers,
+          departure_local: flight.departure_local,
+          arrival_local: flight.arrival_local,
+          price: currentPrice(priceNow)
+        };
+
         node.click();
         const until = Date.now() + 25000;
-        let observed = false, last = null;
+        let observed = false;
+        let last = null;
         while (Date.now() < until) {
           await gfSleep(300);
           last = gfSnapshot();
-          if (!last.search?.legs[legIndex]?.selected.length) continue;
-          const legs = last.search.legs.slice(0, legIndex + 1).map(l => l.selected);
+          if (!last.search?.legs[legIndex]?.selected.length) {
+            continue;
+          }
+          const legs = last.search.legs.slice(0, legIndex + 1).map(leg => leg.selected);
           if (!same(legs, expected)) {
-            return { status: "selection_mismatch", leg: ref.leg, clicked: true, selection_observed: false, error_message: "Google recorded " + legs.map(gfFlightNumbers).map(n => n.join(", ") || "nothing").join(" / ") + " instead of " + expected.map(gfFlightNumbers).map(n => n.join(", ")).join(" / ") + ".", next_step: "Inspect the page with get_page_context or list_flights before doing anything else; do not select again blindly.", url: location.href, current: describe(last), ...await guide(last) };
+            return {
+              status: "selection_mismatch",
+              leg: ref.leg,
+              clicked: true,
+              selection_observed: false,
+              error_message: "Google recorded " + formatSelection(legs) + " instead of " + formatSelection(expected) + ".",
+              next_step: "Inspect the page with get_page_context or list_flights before doing anything else; do not select again blindly.",
+              url: location.href,
+              current: currentState(last),
+              ...await guide(last)
+            };
           }
           observed = true;
           if (toBooking) {
-            if (!/^\/travel\/flights\/booking/.test(location.pathname)) continue;
-            if (![...document.querySelectorAll("h2, h3")].some(h => gfVisible(h) && /Selected flights?/i.test(h.textContent))) continue;
-            const options = [...document.querySelectorAll('button[aria-label^="Continue to book with"]')].some(gfVisible);
-            return { ...selectedBase, next_page: "booking_options", destination: { results: "not_applicable", result_count: null, booking_options_visible: options }, next_step: "Call get_booking_options to compare each seller's fares, prices and bags" + (options ? "." : "; Google is still loading them."), url: location.href, ...await guide(gfSnapshot()) };
+            if (!/^\/travel\/flights\/booking/.test(location.pathname)) {
+              continue;
+            }
+            const selectedHeadingVisible = [...document.querySelectorAll("h2, h3")].some(
+              heading => gfVisible(heading) && /Selected flights?/i.test(heading.textContent)
+            );
+            if (!selectedHeadingVisible) {
+              continue;
+            }
+            const bookingOptionsVisible = [...document.querySelectorAll('button[aria-label^="Continue to book with"]')].some(gfVisible);
+            return {
+              ...selectedBase,
+              next_page: "booking_options",
+              destination: {
+                results: "not_applicable",
+                result_count: null,
+                booking_options_visible: bookingOptionsVisible
+              },
+              next_step: "Call get_booking_options to compare each seller's fares, prices and bags" + (bookingOptionsVisible ? "." : "; Google is still loading them."),
+              url: location.href,
+              ...await guide(gfSnapshot())
+            };
           }
+
           const returning = await gfSettle({ settle_by_ms: Math.min(until, Date.now() + 8000) });
           last = returning;
-          if (returning.settled && returning.leg === "returning" && (returning.state === "results" || returning.state === "no_results") && same(returning.search.legs[0].selected, ref.itinerary)) {
+          const settledReturning = returning.settled
+            && returning.leg === "returning"
+            && (returning.state === "results" || returning.state === "no_results")
+            && same(returning.search.legs[0].selected, ref.itinerary);
+          if (settledReturning) {
             const none = returning.state === "no_results";
-            return { ...selectedBase, next_page: "returning_flights", destination: { results: none ? "none" : "available", result_count: none ? 0 : returning.rows.length, booking_options_visible: null }, next_step: none ? "Google settled on no returning flights for this departing flight; choose another departing flight (change it on Google's page) or search again." : "Call list_flights to read the returning flights for this departing flight, then select_flight with expected_leg returning.", url: location.href, ...await guide(returning) };
+            return {
+              ...selectedBase,
+              next_page: "returning_flights",
+              destination: {
+                results: none ? "none" : "available",
+                result_count: none ? 0 : returning.rows.length,
+                booking_options_visible: null
+              },
+              next_step: none
+                ? "Google settled on no returning flights for this departing flight; choose another departing flight (change it on Google's page) or search again."
+                : "Call list_flights to read the returning flights for this departing flight, then select_flight with expected_leg returning.",
+              url: location.href,
+              ...await guide(returning)
+            };
           }
         }
-        return { status: "unconfirmed", leg: ref.leg, clicked: true, selection_observed: observed, error_message: observed ? "Google recorded this itinerary but the next page did not settle within 25 seconds." : "Google did not record a selection within 25 seconds of the click.", next_step: "Call get_page_context or list_flights to see what the page shows; do not call select_flight again until you know which leg is on screen.", url: location.href, current: describe(last || gfSnapshot()), ...await guide(last || gfSnapshot()) };
+
+        const finalState = last || gfSnapshot();
+        return {
+          status: "unconfirmed",
+          leg: ref.leg,
+          clicked: true,
+          selection_observed: observed,
+          error_message: observed
+            ? "Google recorded this itinerary but the next page did not settle within 25 seconds."
+            : "Google did not record a selection within 25 seconds of the click.",
+          next_step: "Call get_page_context or list_flights to see what the page shows; do not call select_flight again until you know which leg is on screen.",
+          url: location.href,
+          current: currentState(finalState),
+          ...await guide(finalState)
+        };
       })());
     }
   }];
