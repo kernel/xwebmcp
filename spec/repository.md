@@ -21,8 +21,9 @@ OPTIONAL are to be interpreted as described in [RFC 2119](https://www.rfc-editor
   defined by `cdp-tools.md`; this spec only relies on three of its fields: `kind`,
   `match.url_patterns`, and `tool.name`.
 - **Tool file**: a `.js` file that evaluates to an array containing exactly one tool.
-- **Domain** (also **namespace**): the registrable domain of the site a tool targets, for
-  example `delta.com`. See §3.
+- **Domain** (also **namespace**): the domain of the site a tool targets: its registrable
+  domain, for example `delta.com`, or the subdomain of a product that has one to itself,
+  for example `mail.google.com`. See §3.
 - **Registry**: the `registry.json` file at the repository root that indexes every tool.
 - **Consumer**: any program that reads a repository to load its tools, such as the
   `xwebmcp` CLI.
@@ -72,11 +73,13 @@ validator rejects stale or unpaired blocks and unknown snippets. `lib/input.js` 
 trusted, paced typing for CDP tools and MUST NOT be inlined into a `page` tool, which must
 still obey the page-first kind rule in `cdp-tools.md`.
 
-## 3. Namespace: the registrable domain
+## 3. Namespace: the site domain
 
-A tool's **namespace** is the registrable domain (eTLD+1, per the
-[Public Suffix List](https://publicsuffix.org/)) of the site it targets: `delta.com`,
-`flyfrontier.com`, `bbc.co.uk`. It is used three times, and the three MUST be identical:
+A tool's **namespace** is the domain of the site it targets. That is the site's
+registrable domain (eTLD+1, per the [Public Suffix List](https://publicsuffix.org/)):
+`delta.com`, `flyfrontier.com`, `bbc.co.uk`; or, for a product that has a subdomain to
+itself, that subdomain (`mail.google.com`, see below). It is used three times, and the
+three MUST be identical:
 
 1. the name of the directory under `domains/`,
 2. the `domain` and `namespace` fields of the registry entry (§5.3),
@@ -88,18 +91,24 @@ Format:
   starts or ends with a hyphen. Internationalized domains MUST use their punycode
   (`xn--`) form. Regular expression:
   `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`.
-- No scheme, port, path, or `www.` prefix. `www.delta.com` and `booking.delta.com` both
-  belong to `domains/delta.com/`.
+- No scheme, port, path, or `www.` prefix. `www.` and the subdomains one product runs
+  on are not namespaces of their own: `www.delta.com` and `booking.delta.com` both belong
+  to `domains/delta.com/`.
 
 A namespace MUST NOT be a thematic grouping shared across sites (`airline_tools`). The
 runtime replaces a whole namespace atomically when a batch is registered with
 `force_overwrite_namespace`; with one namespace per site, registering one site's tools
 can never remove another's.
 
-Subdomains that are unrelated products of the same registrable domain (for example
-`https://www.google.com/travel/` and `https://mail.google.com/`) share one namespace
-and one directory. They are kept apart by their URL patterns (§6), not by separate
-namespaces.
+When one registrable domain hosts unrelated products, a product that runs on a
+subdomain of its own MAY use that subdomain as its namespace: Gmail's tools live in
+`domains/mail.google.com/` with the namespace `mail.google.com`. Its tools then have a
+directory to themselves and can be installed, or replaced with
+`force_overwrite_namespace`, without touching another product's. A product that shares
+its host with others (Google Flights at `https://www.google.com/travel/`) stays in the
+registrable domain's namespace, `google.com`, and is kept apart by its URL patterns
+(§6.2). A subdomain MUST NOT become a namespace merely because part of one product's
+flow runs there.
 
 ## 4. Tool names
 
@@ -231,14 +240,22 @@ only to the entry page is lost as soon as the site navigates.
 When a registrable domain hosts unrelated products (`google.com` serves Flights, Mail,
 Maps, and more), attaching a `search_flights` tool to every Google page is wrong: it
 would appear in tool listings on pages where it cannot work. In that case the patterns
-MUST be narrowed to the product's own host and path prefix, for example
+MUST be narrowed to the product. A product that shares a host with others is narrowed
+to its host and path prefix:
 
 ```json
 ["https://www.google.com/travel/*"]
 ```
 
-and the entry's `url_patterns_reason` (§5.3) MUST state which product the tool belongs to
-and why the default was not used. Narrowed patterns MUST still satisfy the host rule above, so
+A product with a subdomain of its own, whether its tools are in the registrable
+domain's namespace or in the subdomain's (§3), is narrowed to that one host:
+
+```json
+["https://mail.google.com/*"]
+```
+
+In both cases the entry's `url_patterns_reason` (§5.3) MUST state which product the tool
+belongs to and why the default was not used. Narrowed patterns MUST still satisfy the host rule above, so
 the tool can never be attached outside its namespace. Narrowing is a property of the
 site, not of the tool: once one tool in a namespace is narrowed, every tool in that
 namespace SHOULD use the same host, with the path chosen per product.
@@ -407,5 +424,6 @@ the validator or its tests.
 
 | version | date       | change |
 |---------|------------|--------|
+| 1       | 2026-12-01 | A product with a subdomain of its own may use that subdomain as its namespace (§3); §6.2 covers narrowing to a single product host. |
 | 1       | 2026-10-01 | Per-domain README reduced to a heading and a `tool` / `description` table (§8). Adds optional entry fields `url_patterns_reason` and `external_hosts` (required when patterns are narrowed or name an external host); QA evidence moves to `notes` and a required `provenance.qa_agent` for `qa_passed` / `verified`. |
 | 1       | 2026-09-25 | Initial version. Consolidates the conventions previously spread across `README.md`, `domains/README.md`, and the `$comment` in `registry.json`. Moves `qa_agent` into `provenance`; drops `browser_session`; adds `spec_version`. |

@@ -2677,6 +2677,342 @@
       }
     },
     {
+      "domain": "mail.google.com",
+      "tool": "apply_sensitive_message_label",
+      "file": "domains/mail.google.com/apply_sensitive_message_label.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Adds TRASH or SPAM to one message, exactly as trash_message and mark_message_spam do; LABEL_OPTION_UNSPECIFIED is refused. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): SPAM applied to the disposable draft, LABEL_OPTION_UNSPECIFIED refused. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "apply_sensitive_thread_label",
+      "file": "domains/mail.google.com/apply_sensitive_thread_label.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Adds TRASH or SPAM to every message of a thread, exactly as trash_thread and mark_thread_spam do; LABEL_OPTION_UNSPECIFIED is refused. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): TRASH applied to the one-message draft thread. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "create_label",
+      "file": "domains/mail.google.com/create_label.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Creates a user label with the record Gmail's New label dialog sends (a client-chosen ^x_<18 digits> id), missing parents first; visibility is a second change because Gmail stores a new label shown. Each change is sent once and confirmed from Gmail's echo or the label list; anything unsettled after sending is outcome_unknown. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): a three-level nested name created two parents, a sibling reused them, auto_create_parent_labels false, a preset colour, the deprecated colour object, non-default visibility, a duplicate in another case and a reserved name refused; the test labels were removed afterwards. The open tab's sidebar shows a new label only after a reload. Unverified: the Label_<n> id form against the REST API, names with non-Latin characters, the 10,000-label limit."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "get_draft",
+      "file": "domains/mail.google.com/get_draft.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Turns the draft id into its message through the draft's \"Show original\" page, then reads its conversation; also accepts the draft's message id. RAW is fetched through that page's Download Original link, which Gmail answers with a redirect to mail-attachment.googleusercontent.com: the one request that leaves mail.google.com (a GET without credentials or referrer cross-origin; every other request refuses redirects), and RAW fails rather than fall back to the page's abridged text. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): MINIMAL, FULL_CONTENT, METADATA_ONLY and RAW on one draft by draft id and by message id, a non-draft id and an unknown draft id refused; view_url opened the draft's compose window. Unverified: reply drafts inside long threads on a live mailbox, drafts with attachments."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "get_message",
+      "file": "domains/mail.google.com/get_message.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Finds the message's thread directly when the message started it, otherwise through Gmail's legacy conversation lookup (?ui=2&view=cv); RAW is fetched through the \"Show original\" page's Download Original link, which Gmail answers with a redirect to mail-attachment.googleusercontent.com: the one request that leaves mail.google.com (a GET; every other request refuses redirects). That page's own text is an abridged rendition (headers re-folded, attachment content left out, seen live), so RAW fails rather than fall back to it. plaintext_body is converted from the HTML Gmail renders. Not returned: history_id, original_message_id; size_estimate only with RAW. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): PLAIN_TEXT, MINIMAL and RAW on a reply deep in a thread, a draft refused with its draft id, an unknown id refused; reading left an unread message unread. Unverified: FULL_CONTENT size limits on very large HTML, delegated mailboxes, confidential-mode mail."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "get_thread",
+      "file": "domains/mail.google.com/get_thread.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Reads the thread through the detail endpoint; threads begun in a browser are located through Gmail's legacy conversation lookup (?ui=2&view=cv). plaintext_body is converted from the HTML Gmail renders, not the message's text part; the serialized result is held to a 200 kB budget: bodies are cut (body_truncated) and messages that do not fit are named in omitted_message_ids. Not returned: history_id, size_estimate, original_message_id, REST attachment ids (attachment id is Gmail web's part id). Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): all four formats on a three-message thread, attachments listed, a browser-composed sent thread, a draft-only thread and unknown ids refused, a message id refused with its thread named; a thread left unread stayed unread. Unverified: delegated mailboxes, confidential-mode or client-side-encrypted mail, threads over 100 messages."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "label_message",
+      "file": "domains/mail.google.com/label_message.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Adds labels to one message; STARRED, UNREAD, INBOX, IMPORTANT and categories use the changes Gmail's buttons send (adding INBOX does not also untrash); TRASH and SPAM are refused. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): user label, STARRED, UNREAD, INBOX and CATEGORY_SOCIAL added to the author's disposable draft, a repeat reported changed false, unknown label, label name, SENT, TRASH, two categories at once and unknown message refused. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "label_thread",
+      "file": "domains/mail.google.com/label_thread.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Adds labels to every message currently in a thread, drafts included; TRASH and SPAM are refused. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): INBOX and IMPORTANT added to a one-message draft thread, SPAM refused. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "list_drafts",
+      "file": "domains/mail.google.com/list_drafts.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Runs the query of Gmail's own Drafts folder (in:^r -in:^f_clns -in:^cr) through the search view, narrowed by the caller's query, then reads each draft conversation for recipients. Drafts in Trash or Spam are not listed. Gmail matches conversations and names one matched message per conversation: page_size counts drafts (a conversation with several drafts continues on the next page), and with a query only the draft Gmail names is returned for a conversation and its other drafts are listed in unverified_sibling_draft_ids. Draft ids are the web client's r… references, which are also Gmail API draft ids. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): default and DRAFT_VIEW_FULL views, a query, the same drafts listed as the Drafts folder shows. Live: paging two drafts at a time. Unverified: a conversation holding several drafts on a live mailbox (covered by tests only), drafts created by other clients, omitted_content (never reported)."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "list_filters",
+      "file": "domains/mail.google.com/list_filters.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Reads the filters from the same mailbox snapshot. Translated because they were observed live: from, to, subject, has-attachment, has-the-words (as query) and doesn't-have (one plain word as does_not_contain_words, anything else as the negated group -(…) of query); mark as read, skip the Inbox, delete, always and never mark as important (one slot: 1 and 2), categorize, and never-spam as the pair of flags seen on the one filter that had it (which also categorizes). Everything else (star, apply label by position, forward, size, either never-spam flag alone) is reported through has_unmapped_fields rather than guessed; a label id found in an action slot is reported as the applied label. Filter ids are Gmail web's, not REST filter ids. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the mailbox's filters listed and paged, their actions matching Gmail's settings page, none unmapped; on 2026-12-01 two single-action test filters (always and never mark as important, deleted afterwards) fixed which slot holds importance. Unverified: filters that star, apply a label, forward or use size (Gmail required re-authentication to create a test filter, which was not done)."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "list_labels",
+      "file": "domains/mail.google.com/list_labels.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Reads a mailbox snapshot from the sync endpoint with the capability flags the web client sends for labels and counts; the 14 system labels are always listed. messages_total and messages_unread are not available and are omitted; counts are threads. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): system and user labels returned with visibility, colours and thread counts matching Gmail's settings page. Unverified: mailboxes with hundreds of labels, the Label_<n> id form against the REST API."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "mark_message_spam",
+      "file": "domains/mail.google.com/mark_message_spam.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Marks one message as Spam with the change Gmail's Report spam button sends. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the disposable draft marked as Spam. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "mark_thread_spam",
+      "file": "domains/mail.google.com/mark_thread_spam.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Marks every message currently in a thread as Spam with the change Gmail's Report spam button sends. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the one-message draft thread marked as Spam. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "search_threads",
+      "file": "domains/mail.google.com/search_threads.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Runs Gmail's search view (ViewType 123) with -in:spam always added, then one detail read per page for recipients, from which Spam, drafts and (unless the search reaches it) Trash messages are dropped again, as is any message whose labels Gmail did not state; ids are Gmail API hex ids. Results are bounded to a 200 kB budget: threads past it carry messages_omitted. Not returned because the web client does not expose them: result_count_estimate, omitted_content, history_id, original_message_id. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): MINIMAL, METADATA_ONLY, SUMMARY and IDS_ONLY views, paging by token, token refused for another query, include_trash, in:trash and in:anywhere reaching Trash, in:spam returning nothing, empty query, draft-only threads dropped. Unverified: delegated mailboxes, conversation view off, non-English UI, a conversation mixing Inbox, Trash and Spam messages on a live mailbox (covered by tests only), pages large enough to hit the output budget."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "trash_message",
+      "file": "domains/mail.google.com/trash_message.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Moves one message to Trash with the change Gmail's Delete button sends. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the disposable draft trashed, a repeat reported changed false, the default search then omitted it and include_trash found it. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "trash_thread",
+      "file": "domains/mail.google.com/trash_thread.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Moves every message currently in a thread to Trash with the change Gmail's Delete button sends. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the one-message draft thread trashed, an unknown thread id refused. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "unlabel_message",
+      "file": "domains/mail.google.com/unlabel_message.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Removes labels from one message; removing INBOX archives the way Gmail's Archive button does without touching Trash or Spam; SPAM is refused. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): user label and a category removed (Gmail then filed the message under CATEGORY_PERSONAL), removing CATEGORY_PERSONAL alone reported as no change, SPAM refused. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "unlabel_thread",
+      "file": "domains/mail.google.com/unlabel_thread.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Removes labels from every message currently in a thread; TRASH is allowed (leaves Trash without returning to the Inbox); SPAM is refused. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): INBOX, IMPORTANT and UNREAD removed in one call, TRASH removed from a trashed thread. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "unmark_message_spam",
+      "file": "domains/mail.google.com/unmark_message_spam.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Removes SPAM from one message with the change Gmail's Not spam button sends, minus its move to the Inbox. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the spam-marked draft left Spam and was not in the Inbox afterwards. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "unmark_thread_spam",
+      "file": "domains/mail.google.com/unmark_thread_spam.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Removes SPAM from every message of a thread with the change Gmail's Not spam button sends, minus its move to the Inbox. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the spam-marked draft thread left Spam and was not in the Inbox afterwards. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "untrash_message",
+      "file": "domains/mail.google.com/untrash_message.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Removes TRASH from one message without adding INBOX. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the trashed draft left Trash and was not in the Inbox afterwards. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "untrash_thread",
+      "file": "domains/mail.google.com/untrash_thread.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Removes TRASH from every message of a thread without adding INBOX. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): the trashed draft thread left Trash and was not in the Inbox afterwards. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "update_label",
+      "file": "domains/mail.google.com/update_label.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Reads the label's stored record, changes only the given fields and sends the record Gmail's Edit label dialog sends; a no-op call sends nothing; the change is sent once and anything unsettled after sending is outcome_unknown. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): rename, preset colour, the deprecated colour object and both visibilities changed one at a time on a label created for the test, each time with the other settings kept; a no-op, an unknown label, a system label and a name clash refused. Unverified: labels created before 2026 (their stored records lack two fields the dialog sends for new labels), renaming a parent with sub-labels on a live mailbox."
+    },
+    {
+      "domain": "mail.google.com",
+      "tool": "update_message_labels",
+      "file": "domains/mail.google.com/update_message_labels.js",
+      "kind": "page",
+      "namespace": "mail.google.com",
+      "url_patterns": [
+        "https://mail.google.com/*"
+      ],
+      "url_patterns_reason": "Gmail runs on mail.google.com only; no *.mail.google.com subdomain hosts the web app.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Works through Gmail's own web requests from the page (same-origin, the tab's session); the Gmail REST API is not called and the tab is not navigated. Adds and removes labels on one message in a single change; TRASH and SPAM are refused in both lists. Each message is sent only the part of the change it does not already show, as one numbered sync change from a fresh client id, confirmed from Gmail's echo of the thread or a re-read; never retried, and anything unsettled after sending is outcome_unknown. Gmail refused one live change in roughly a hundred with a passing status 13; the tool then reads the thread back and reports the change as not applied only if the labels are exactly as before. Author's live check on 2026-11-30 on a signed-in mailbox (not independent QA): UNREAD added with STARRED removed in one change, a category replaced, empty input, a label in both lists and TRASH refused. Label ids assume Gmail API user label ids are Label_<n> for the web client's ^x_<n>; this was not compared against the REST API. The open tab's lists redraw only at Gmail's next sync (Refresh button or reload). Unverified: mail other than the author's own disposable draft, delegated mailboxes, conversation view off."
+    },
+    {
       "domain": "marriott.com",
       "tool": "get_hotel",
       "file": "domains/marriott.com/get_hotel.js",
