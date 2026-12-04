@@ -1,0 +1,45 @@
+{
+  "id": "amc-nearest-theatres-chicago",
+  "domain": "amctheatres.com",
+  "stage": "find",
+  "prompt": "On amctheatres.com, find the three AMC theatres nearest {{city}} that have evening showtimes on {{date}}, and at each one the earliest showtime for any movie at or after 17:00 that day. Reply with JSON: {\"theaters\": [{\"name\": string, \"first_evening_showtime\": \"HH:MM\"}]}, nearest first, times in 24-hour local time.",
+  "fixture": {
+    "city": "Chicago, IL",
+    "date": {
+      "days_from_start": 2
+    }
+  },
+  "start_url": "https://www.amctheatres.com/",
+  "answer_schema": "schemas/nearest-theaters.json",
+  "rules": [
+    {
+      "path": "theaters",
+      "count": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "theaters[].name",
+      "unique": true
+    },
+    {
+      "path": "theaters[].name",
+      "matches": "amc"
+    },
+    {
+      "path": "theaters[].first_evening_showtime",
+      "range": [
+        "17:00",
+        "23:59"
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "theaters[].name",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

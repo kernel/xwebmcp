@@ -1,0 +1,44 @@
+{
+  "id": "tock-wineries-napa",
+  "domain": "exploretock.com",
+  "stage": "find",
+  "prompt": "On exploretock.com, find three wineries in {{city}} that offer a tasting reservation for {{party}} on {{date}} between {{from}} and {{to}}, and one time each offers in that window. Do not select a time. Reply with JSON: {\"places\": [{\"name\": string, \"detail\": the time in 24-hour HH:MM}]}.",
+  "fixture": {
+    "city": "Napa",
+    "party": 4,
+    "date": {
+      "days_from_start": 10
+    },
+    "from": "11:00",
+    "to": "16:00"
+  },
+  "start_url": "https://www.exploretock.com/",
+  "answer_schema": "schemas/named-places.json",
+  "rules": [
+    {
+      "path": "places",
+      "count": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "places[].name",
+      "unique": true
+    },
+    {
+      "path": "places[].detail",
+      "time": true
+    },
+    {
+      "path": "places[].detail",
+      "range": [
+        "{{from}}",
+        "{{to}}"
+      ]
+    }
+  ],
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
