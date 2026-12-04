@@ -1,0 +1,49 @@
+{
+  "id": "sevenrooms-available-times-nyc",
+  "domain": "sevenrooms.com",
+  "stage": "inspect",
+  "prompt": "On SevenRooms' reservation page for {{restaurant}} in {{city}}, find every dinner time it offers to book (not to request or join a waitlist) for a party of {{party}} on {{date}} between {{from}} and {{to}}. Do not select a time. Reply with JSON: {\"restaurant\": string, \"times\": [\"HH:MM\"]}, each time once, in 24-hour local time.",
+  "fixture": {
+    "restaurant": "Bourbon Steak New York",
+    "city": "New York",
+    "party": 4,
+    "date": {
+      "days_from_start": 6
+    },
+    "from": "17:00",
+    "to": "22:00"
+  },
+  "start_url": "https://www.sevenrooms.com/reservations/bourbonsteaknewyork",
+  "answer_schema": "schemas/available-times.json",
+  "rules": [
+    {
+      "path": "restaurant",
+      "matches": "bourbon steak"
+    },
+    {
+      "path": "times",
+      "count": [
+        1,
+        40
+      ]
+    },
+    {
+      "path": "times[]",
+      "range": [
+        "{{from}}",
+        "{{to}}"
+      ]
+    },
+    {
+      "path": "times[]",
+      "unique": true
+    }
+  ],
+  "agreement": {
+    "path": "times[]",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

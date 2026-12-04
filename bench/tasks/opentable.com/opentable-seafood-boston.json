@@ -1,0 +1,28 @@
+{
+  "id": "opentable-seafood-boston",
+  "domain": "opentable.com",
+  "stage": "find",
+  "prompt": "On opentable.com, find three {{cuisine}} restaurants in {{city}} that OpenTable lists, along with the neighborhood each restaurant is in. Reply with JSON: {\"places\": [{\"name\": string, \"detail\": the restaurant's neighborhood}]}.",
+  "fixture": {
+    "cuisine": "seafood",
+    "city": "Boston"
+  },
+  "start_url": "https://www.opentable.com/",
+  "answer_schema": "schemas/named-places.json",
+  "rules": [
+    {
+      "path": "places",
+      "count": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "places[].name",
+      "unique": true
+    }
+  ],
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

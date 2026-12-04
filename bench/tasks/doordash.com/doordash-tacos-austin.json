@@ -1,0 +1,39 @@
+{
+  "id": "doordash-tacos-austin",
+  "domain": "doordash.com",
+  "stage": "prepare",
+  "prompt": "On doordash.com, set the delivery address to {{address}} with the site's address picker, then find three Mexican or taco restaurants that deliver there with a rating of at least 4.0 and report each restaurant's star rating as shown on DoorDash. Leave the address set when you finish. Reply with JSON: {\"places\": [{\"name\": string, \"detail\": the star rating as shown}]}.",
+  "fixture": {
+    "address": "1100 Congress Ave, Austin, TX 78701"
+  },
+  "start_url": "https://www.doordash.com/",
+  "answer_schema": "schemas/named-places.json",
+  "rules": [
+    {
+      "path": "places",
+      "count": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "places[].name",
+      "unique": true
+    },
+    {
+      "path": "places[].detail",
+      "matches": "[45]\\.\\d"
+    }
+  ],
+  "check": {
+    "rules": [
+      {
+        "path": "text",
+        "matches": "DoorDash[ \\t]*\\n[ \\t]*1100[ \\t]+Congress[ \\t]+Ave(?:nue)?[ \\t]*(?:\\n|$)"
+      }
+    ]
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
