@@ -1,0 +1,35 @@
+{
+  "id": "marriott-cheapest-flexible-rate",
+  "domain": "marriott.com",
+  "stage": "compare",
+  "prompt": "On marriott.com, find the cheapest standard or flexible cash rate at {{hotel}} from {{check_in}} to {{check_out}} for 1 room and {{adults}} adults, excluding prepay, non-refundable, member-only, and points rates: report the room's name and its price per night in US dollars, before taxes and fees. Reply with JSON: {\"room\": string, \"nightly_rate\": number}.",
+  "fixture": {
+    "hotel": "San Francisco Marriott Marquis",
+    "check_in": {
+      "days_from_start": 42
+    },
+    "check_out": {
+      "days_from_start": 44
+    },
+    "adults": 3
+  },
+  "start_url": "https://www.marriott.com/",
+  "answer_schema": "schemas/nightly-rate.json",
+  "rules": [
+    {
+      "path": "nightly_rate",
+      "range": [
+        100,
+        3000
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "nightly_rate",
+    "better": "lower",
+    "tolerance": 2
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
