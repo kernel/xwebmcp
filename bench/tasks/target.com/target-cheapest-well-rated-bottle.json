@@ -1,0 +1,33 @@
+{
+  "id": "target-cheapest-well-rated-bottle",
+  "domain": "target.com",
+  "stage": "compare",
+  "prompt": "On target.com, search for \"{{query}}\" and skip sponsored results. Among the first 10 non-sponsored results, find the cheapest product with an average rating of at least {{min_rating}} stars, and report its title as the product, its current price in US dollars, and its TCIN (Target's item number). Reply with JSON: {\"product\": string, \"price\": number, \"tcin\": string}.",
+  "fixture": {
+    "query": "stainless steel water bottle 32 oz",
+    "min_rating": 4.0
+  },
+  "start_url": "https://www.target.com/",
+  "answer_schema": "schemas/search-result.json",
+  "rules": [
+    {
+      "path": "product",
+      "matches": "bottle"
+    },
+    {
+      "path": "price",
+      "range": [
+        5,
+        150
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "price",
+    "better": "lower",
+    "tolerance": 0.5
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

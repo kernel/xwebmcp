@@ -1,0 +1,31 @@
+{
+  "id": "steam-search-roguelike-first",
+  "domain": "steampowered.com",
+  "stage": "find",
+  "prompt": "On store.steampowered.com, search for \"{{query}}\" and report the first paid base game in the results (skipping bundles, DLC, demos, soundtracks, and unreleased games): its title as the game, its current base-game price in the US store, and the overall or English user review summary Steam shows for it, such as \"Very Positive\". Reply with JSON: {\"game\": string, \"price\": number in US dollars, \"review_summary\": string}.",
+  "fixture": {
+    "query": "roguelike deckbuilder"
+  },
+  "start_url": "https://store.steampowered.com/",
+  "answer_schema": "schemas/game-price.json",
+  "rules": [
+    {
+      "path": "price",
+      "range": [
+        0.5,
+        100
+      ]
+    },
+    {
+      "path": "review_summary",
+      "matches": "positive|mixed|negative"
+    }
+  ],
+  "agreement": {
+    "path": "game",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
