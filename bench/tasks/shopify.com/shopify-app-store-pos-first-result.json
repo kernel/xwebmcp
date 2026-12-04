@@ -1,0 +1,41 @@
+{
+  "id": "shopify-app-store-pos-first-result",
+  "domain": "shopify.com",
+  "stage": "find",
+  "prompt": "On the Shopify App Store (apps.shopify.com), search for \"{{query}}\" filtered to apps that work with Shopify POS, and for the first app in the results that is not an ad, report the app's name, its average rating, how many reviews it has, and the monthly price in US dollars of its cheapest paid plan (0 if it has no paid plan). Do not install anything. Reply with JSON: {\"app\": string, \"rating\": number, \"review_count\": integer, \"cheapest_paid_monthly_price\": number}.",
+  "fixture": {
+    "query": "loyalty"
+  },
+  "start_url": "https://apps.shopify.com/",
+  "answer_schema": "schemas/app-listing.json",
+  "rules": [
+    {
+      "path": "rating",
+      "range": [
+        0,
+        5
+      ]
+    },
+    {
+      "path": "review_count",
+      "range": [
+        0,
+        10000000
+      ]
+    },
+    {
+      "path": "cheapest_paid_monthly_price",
+      "range": [
+        0,
+        10000
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "app",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
