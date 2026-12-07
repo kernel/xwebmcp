@@ -200,17 +200,31 @@
     });
     if (conflictingCarrier)
       return failure("site_changed", "American returned a different marketing carrier than requested.", 200);
-    const originDates = body.flights.map(f => f.fltOrgDate).filter(date => date != null);
-    if (originDates.some(date => date !== input.date))
+    if (body.flights.some(f => f.fltOrgDate != null && f.fltOrgDate !== input.date))
       return failure("site_changed", "American returned a different flight origin date than requested.", 200);
-    if (!originDates.length) {
-      // Later legs and delayed takeoffs can fall on another local date. Use the first scheduled leg.
-      const schedules = body.flights.map(f => time(f.departureInfo?.scheduledDepartureTime));
-      if (schedules.some(s => !s || !Number.isFinite(Date.parse(s))))
-        return failure("site_changed", "American did not return enough schedule information to confirm the flight origin date.", 200);
-      const first = schedules.reduce((a, b) => Date.parse(a) <= Date.parse(b) ? a : b);
-      if (first.slice(0, 10) !== input.date)
-        return failure("site_changed", "American's scheduled origin departure is on a different date than requested.", 200);
+    if (body.flights.some(f => f.fltOrgDate == null)) {
+      // For an undated onward leg, require a connection at the same airport within 24 hours.
+      const arrivals = new Map();
+      const legs = body.flights.map(f => {
+        const departure = time(f.departureInfo?.scheduledDepartureTime);
+        return { f, departure, start: Date.parse(departure) };
+      }).sort((a, b) => (a.start || 0) - (b.start || 0));
+      for (const { f, departure, start } of legs) {
+        if (f.fltOrgDate == null) {
+          if (!Number.isFinite(start))
+            return failure("site_changed", "American did not return enough schedule information to confirm the flight origin date.", 200);
+          const previous = arrivals.get(airport(f.departureInfo.airportCode)) ?? [];
+          if (departure.slice(0, 10) !== input.date && !previous.some(end => end <= start && start - end < 86400000))
+            return failure("site_changed", "American returned a leg that cannot be tied to the requested origin date.", 200);
+        }
+        const arrival = time(f.arrivalInfo?.scheduledArrivalTime);
+        const dest = airport(f.arrivalInfo?.airportCode);
+        const end = Date.parse(arrival);
+        if (dest && end > start) {
+          if (!arrivals.has(dest)) arrivals.set(dest, []);
+          arrivals.get(dest).push(end);
+        }
+      }
     }
     const flights = body.flights.slice(0, 10).map((f) => {
       const dep = f.departureInfo || {};

@@ -510,17 +510,6 @@
                       offset: Number(raw.match(/[+-]\d+/)?.[0] ?? 0),
                     };
                   };
-                  const dep = time(expected.pay_with === "miles" ? ".origin .flt-times" : ".origin .time"),
-                    arr = time(expected.pay_with === "miles" ? ".destination .flt-times" : ".destination .time");
-                  const duration = get(".duration"),
-                    h = duration.match(/(\d+)h/),
-                    m = duration.match(/(\d+)m/);
-                  const minutes =
-                    Number(h?.[1] ?? 0) * 60 + Number(m?.[1] ?? 0);
-                  const stopText = get(".stops"),
-                    stops = /Nonstop/i.test(stopText)
-                      ? 0
-                      : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
                   const prices = offered
                     .map((b) => {
                       const displayed = selector => text([...b.querySelectorAll(selector)].find(visible));
@@ -572,6 +561,18 @@
                     })
                     .filter(Boolean)
                     .sort((a, b) => expected.pay_with === "miles" ? a.miles - b.miles || a.tax_amount - b.tax_amount : a.amount - b.amount);
+                  if (!prices.length) continue;
+                  const dep = time(expected.pay_with === "miles" ? ".origin .flt-times" : ".origin .time"),
+                    arr = time(expected.pay_with === "miles" ? ".destination .flt-times" : ".destination .time");
+                  const duration = get(".duration"),
+                    h = duration.match(/(\d+)h/),
+                    m = duration.match(/(\d+)m/);
+                  const minutes =
+                    Number(h?.[1] ?? 0) * 60 + Number(m?.[1] ?? 0);
+                  const stopText = get(".stops"),
+                    stops = /Nonstop/i.test(stopText)
+                      ? 0
+                      : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
                   const departureAirport = get(".origin .city-code"),
                     arrivalAirport = get(".destination .city-code");
                   if (
@@ -585,7 +586,6 @@
                     !minutes ||
                     !Number.isInteger(stops) ||
                     stops < 0 ||
-                    !prices.length ||
                     (expected.pay_with !== "miles" && prices[0].amount <= 0) ||
                     arr.offset < -1 ||
                     arr.offset > 3

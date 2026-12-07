@@ -431,7 +431,9 @@ test("flight identity uses origin-local schedule dates across midnight", async (
   const status = async flights => (await setup({ respond: () => reply(200, { flights }) }).run(good)).status;
   const yesterday = leg("2026-09-30T23:55:00-05:00");
   const origin = leg("2026-10-01T23:55:00-05:00");
+  origin.arrivalInfo = { airportCode: "ORD", scheduledArrivalTime: "2026-10-02T02:25:00-05:00" };
   const onward = leg("2026-10-02T07:10:00-05:00");
+  onward.departureInfo.airportCode = "ORD";
   assert.equal(await status([yesterday]), "site_changed");
   assert.equal(await status([onward, origin]), "ok");
   assert.equal(await status([yesterday, origin]), "site_changed");
@@ -454,4 +456,16 @@ test("partial schedules without a flight origin date cannot identify the service
   assert.equal(await status([undated, prior]), "site_changed");
   assert.equal(await status([flightRow(), undated]), "site_changed");
   assert.equal(await status([{ ...undated, fltOrgDate: good.date }]), "ok");
+});
+
+test("each undated flight must match the requested day or continue an identified leg", async () => {
+  const first = flightRow({ fltOrgDate: good.date });
+  const status = async row => (await setup({ respond: () => reply(200, { flights: [row, first] }) }).run(good)).status;
+  const from = (airportCode, scheduledDepartureTime) => flightRow({ departureInfo: { airportCode, scheduledDepartureTime } });
+  assert.equal(await status(from("ORD", "2026-09-22T08:00:00-05:00")), "site_changed");
+  assert.equal(await status(from("ORD", "2026-10-02T10:31:00-05:00")), "site_changed");
+  assert.equal(await status(from("LAX", "2026-10-02T07:10:00-07:00")), "site_changed");
+  assert.equal(await status(from("ORD", null)), "site_changed");
+  assert.equal(await status(from("ORD", "2026-10-02T07:10:00-05:00")), "ok");
+  assert.equal(await status(flightRow()), "ok");
 });

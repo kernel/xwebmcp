@@ -381,6 +381,18 @@ test("cash search preserves available fares alongside sold-out rows and hidden p
   assert.equal(out.totalResults, 3);
 });
 
+for (const award of [false, true]) test(`${award ? "award" : "cash"} search skips rows with no visible quote`, async () => {
+  const hidden = fare({ award });
+  hidden.querySelector(".per-pax-amount").checkVisibility = () => false;
+  const unpriced = row({ award, fares: [hidden, fare({ award, value: "" })] });
+  const available = row({ award, number: "AA 456" });
+  const p = searchHarness(award, { rows: [unpriced, available] });
+  const out = await p.def.execute(p.input);
+  assert.equal(out.status, "ok");
+  assert.deepEqual(plain(out.flights.map(f => f.flightNumbers)), [["AA 456"]]);
+  assert.equal(out.totalResults, 2);
+});
+
 test("airport-match statements are scoped to the returned rows", async () => {
   const nearby = row({ destination: "MDW" });
   const p = searchHarness(false, { rows: [...Array(100).fill(nearby), row()] });
