@@ -117,8 +117,7 @@
                 "login_required",
                 "rate_limited",
                 "no_results",
-                "site_changed",
-                "stale_selection"
+                "site_changed"
               ]
             },
             "message": {"type":"string","minLength":1,"maxLength":400}
@@ -136,10 +135,10 @@
     const aaText = (e) => (e?.textContent ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
     const aaValidDate = (date) => /^20\d{2}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
     const aaPageFailure = () => {
-      if (location.origin !== "https://www.aa.com") return aaFail("wrong_page", "Open the outbound choose-flights page on https://www.aa.com first.");
+      if (location.origin !== "https://www.aa.com" && location.origin !== "https://login.aa.com") return aaFail("wrong_page", "Open the outbound choose-flights page on https://www.aa.com first.");
       if (/access denied|challenge validation/i.test(document.title) || document.querySelector('iframe[src*="challenge-assets"]')) return aaFail("blocked", "American is showing a human-verification or access-denied page; no availability conclusion was made.");
       if (/too many requests/i.test(document.title)) return aaFail("rate_limited", "American is showing a rate limit. Do not retry automatically.");
-      if (/\/loyalty\/login/.test(location.pathname)) return aaFail("login_required", "The current page requires manual sign-in. No account data was read.");
+      if (location.origin === "https://login.aa.com" || /\/loyalty\/login/.test(location.pathname)) return aaFail("login_required", "The current page requires manual sign-in. No account data was read.");
       if (location.pathname !== "/booking/choose-flights/1") return aaFail("wrong_page", "Run search_flights or manually open outbound choose-flights results first. This tool never navigates.");
       return null;
     };
@@ -154,7 +153,7 @@
         if (fraction && !m[2]) throw Error("Invalid fare amount");
         value = m[2] ? Number(whole) * 1000 + Number(fraction.padEnd(3, "0")) : Number(whole);
       } else value = Number(m[2].replaceAll(",", ""));
-      if (!Number.isFinite(value) || value < 0 || value > 100000000) throw Error("Invalid fare amount");
+      if (!Number.isFinite(value) || value <= 0 || value > 100000000) throw Error("Invalid fare amount");
       return { value, symbol: miles ? null : m[1].trim() };
     };
     // Every enabled fare on the page, or { failure } when the page is not an unambiguous outbound results page.
@@ -221,7 +220,8 @@
       return { departure_date, award, selected: dates[0], options };
     };
     // @xwebmcp-end
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(k => !["offset", "limit"].includes(k)) || (input.offset !== undefined && !Number.isInteger(input.offset)) || (input.offset ?? 0) < 0 || (input.offset ?? 0) > 599 || (input.limit !== undefined && !Number.isInteger(input.limit)) || (input.limit ?? 10) < 1 || (input.limit ?? 10) > 20) return aaFail("error", "Invalid input: only offset (0–599) and limit (1–20) are accepted.");
+    const args = input === undefined ? {} : input;
+    if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(k => !["offset", "limit"].includes(k)) || (args.offset !== undefined && !Number.isInteger(args.offset)) || (args.offset ?? 0) < 0 || (args.offset ?? 0) > 599 || (args.limit !== undefined && !Number.isInteger(args.limit)) || (args.limit ?? 10) < 1 || (args.limit ?? 10) > 20) return aaFail("error", "Invalid input: only offset (0–599) and limit (1–20) are accepted.");
     if (context?.signal?.aborted) return aaFail("error", "Cancelled before reading the page.");
     const page = aaPageFailure();
     if (page) return page;
@@ -240,7 +240,7 @@
         const parsed = /\d/.test(raw) ? aaAmount(raw, award) : null;
         return { date, selected: button === selected, payment: award ? "miles" : "cash", amount: parsed?.value ?? null, currency_symbol: parsed?.symbol ?? null };
       });
-      const offset = input.offset ?? 0, limit = input.limit ?? 10;
+      const offset = args.offset ?? 0, limit = args.limit ?? 10;
       return { status: "ok", departure_date, total_options: options.length, offset, next_offset: offset + limit < options.length ? offset + limit : null, options: options.slice(offset, offset + limit), calendar };
     } catch {
       return aaFail("site_changed", "The rendered flight, fare, or calendar format is not recognized. Nothing was selected or reserved.");

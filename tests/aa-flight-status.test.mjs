@@ -305,6 +305,31 @@ test("challenges, throttling, errors and format changes are typed and never empt
   }
 });
 
+test("longer terminal and baggage labels with slashes are kept and blank shortMessage falls back to longMessage", async () => {
+  const row = flightRow({
+    departureInfo: { ...flightRow().departureInfo, terminal: "Main Terminal", gate: "B1/B2" },
+    arrivalInfo: { ...flightRow().arrivalInfo, terminal: "International", baggageClaim: "Carousel 12" },
+    disruptionMessage: { passengerMessage: { shortMessage: "   ", longMessage: "Delayed due to weather." } }
+  });
+  const page = setup({ respond: () => reply(200, { flights: [row] }) });
+  const out = await page.run(good);
+  assert.ok(conforms(page.tool.tool.outputSchema, out));
+  assert.equal(out.flights[0].departure.terminal, "Main Terminal");
+  assert.equal(out.flights[0].departure.gate, "B1/B2");
+  assert.equal(out.flights[0].arrival.terminal, "International");
+  assert.equal(out.flights[0].arrival.baggage_claim, "Carousel 12");
+  assert.equal(out.flights[0].passenger_message, "Delayed due to weather.");
+});
+
+test("coerced non-digit flight numbers from the API are rejected as site_changed", async () => {
+  for (const flightNumber of [true, [1], "1e0", " 1 "]) {
+    const page = setup({ respond: () => reply(200, { flights: [flightRow({ flightNumber })] }) });
+    const out = await page.run({ flight_number: "1", date: "2026-10-01" });
+    assert.equal(out.status, "site_changed", JSON.stringify(flightNumber));
+    assert.ok(conforms(page.tool.tool.outputSchema, out));
+  }
+});
+
 test("network failure and cancellation return error with an unknown-outcome message", async () => {
   const failed = setup({ respond: () => { throw new Error("Failed to fetch"); } });
   const out = await failed.run(good);
@@ -313,13 +338,27 @@ test("network failure and cancellation return error with an unknown-outcome mess
   assert.ok(!out.message.includes("Failed to fetch"));
   assert.ok(conforms(failed.tool.tool.outputSchema, out));
 
-  const controller = new AbortController();
-  controller.abort();
-  const aborted = setup({ respond: (_url, init) => { if (init.signal.aborted) throw new Error("aborted"); return reply(200, { flights: [flightRow()] }); } });
-  const cancelled = await aborted.run(good, { signal: controller.signal });
-  assert.equal(cancelled.status, "error");
-  assert.match(cancelled.message, /timed out or was cancelled/);
-  assert.equal(aborted.calls.length, 1);
+  const preAborted = new AbortController();
+  preAborted.abort();
+  const skipped = setup();
+  const cancelledBefore = await skipped.run(good, { signal: preAborted.signal });
+  assert.equal(cancelledBefore.status, "error");
+  assert.match(cancelledBefore.message, /cancelled before sending/);
+  assert.equal(skipped.calls.length, 0);
+  assert.ok(conforms(skipped.tool.tool.outputSchema, cancelledBefore));
+
+  const midFlight = new AbortController();
+  const inFlight = setup({
+    respond: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(new Error("aborted")));
+      midFlight.abort();
+    })
+  });
+  const cancelledDuring = await inFlight.run(good, { signal: midFlight.signal });
+  assert.equal(cancelledDuring.status, "error");
+  assert.match(cancelledDuring.message, /timed out or was cancelled/);
+  assert.equal(inFlight.calls.length, 1);
+  assert.ok(conforms(inFlight.tool.tool.outputSchema, cancelledDuring));
 });
 
 test("the tool never navigates or issues anything but its one POST", async () => {

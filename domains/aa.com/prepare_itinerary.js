@@ -3,7 +3,7 @@
   "match": {"url_patterns":["https://aa.com/*","https://*.aa.com/*"]},
   "tool": {
     "name": "prepare_itinerary",
-    "description": "Prepare a read-only outbound itinerary/fare preview for one exact option_id returned by get_fare_options on the current /booking/choose-flights/1 page. Re-reads all rendered fares and refuses stale IDs after a date, row, fare, or price change. No click, request, navigation, storage, hold, booking, or account change; safe to repeat. option_id is a snapshot identifier, NEVER human approval. Returns the observed per-person quote, explicit booking_performed=false and execution_available=false, plus a manual handoff checklist. Does not compute a party total, choose a return flight, verify complete fare terms, or persist a draft at American. Booking/hold/check-in/seat/cancel execution is deliberately unavailable because this runtime has no trusted per-action human-approval enforcement.",
+    "description": "Prepare a read-only outbound itinerary/fare preview for one exact option_id returned by get_fare_options on the current /booking/choose-flights/1 page. Re-reads all rendered fares and refuses stale IDs after a date, row, fare, or price change. No click, request, navigation, storage, hold, booking, or account change; safe to repeat. option_id is a snapshot identifier, NEVER human approval. Returns the observed per-person quote, explicit booking_performed=false and execution_available=false, plus a handoff checklist. Does not compute a party total, choose a return flight, verify complete fare terms, or persist a draft at American. This tool never selects a fare, holds, or books; final purchase and hold remain manual actions in the website.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -113,10 +113,10 @@
     const aaText = (e) => (e?.textContent ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
     const aaValidDate = (date) => /^20\d{2}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
     const aaPageFailure = () => {
-      if (location.origin !== "https://www.aa.com") return aaFail("wrong_page", "Open the outbound choose-flights page on https://www.aa.com first.");
+      if (location.origin !== "https://www.aa.com" && location.origin !== "https://login.aa.com") return aaFail("wrong_page", "Open the outbound choose-flights page on https://www.aa.com first.");
       if (/access denied|challenge validation/i.test(document.title) || document.querySelector('iframe[src*="challenge-assets"]')) return aaFail("blocked", "American is showing a human-verification or access-denied page; no availability conclusion was made.");
       if (/too many requests/i.test(document.title)) return aaFail("rate_limited", "American is showing a rate limit. Do not retry automatically.");
-      if (/\/loyalty\/login/.test(location.pathname)) return aaFail("login_required", "The current page requires manual sign-in. No account data was read.");
+      if (location.origin === "https://login.aa.com" || /\/loyalty\/login/.test(location.pathname)) return aaFail("login_required", "The current page requires manual sign-in. No account data was read.");
       if (location.pathname !== "/booking/choose-flights/1") return aaFail("wrong_page", "Run search_flights or manually open outbound choose-flights results first. This tool never navigates.");
       return null;
     };
@@ -131,7 +131,7 @@
         if (fraction && !m[2]) throw Error("Invalid fare amount");
         value = m[2] ? Number(whole) * 1000 + Number(fraction.padEnd(3, "0")) : Number(whole);
       } else value = Number(m[2].replaceAll(",", ""));
-      if (!Number.isFinite(value) || value < 0 || value > 100000000) throw Error("Invalid fare amount");
+      if (!Number.isFinite(value) || value <= 0 || value > 100000000) throw Error("Invalid fare amount");
       return { value, symbol: miles ? null : m[1].trim() };
     };
     // Every enabled fare on the page, or { failure } when the page is not an unambiguous outbound results page.
@@ -211,8 +211,8 @@
       if (!option) return aaFail("stale_selection", "This exact option is not in the current results. Read get_fare_options again; no fare was selected.");
       return { status: "prepared", option, booking_performed: false, execution_available: false, handoff_steps: [
         "Review the airports, airport-local dates and times, transport types, fare and per-person price in the current American tab.",
-        "Manually choose outbound and any return, then review passenger details, the party total, taxes, baggage, refund/change terms and payment or miles requirements.",
-        "Only the human may continue with a booking or hold in the website. This preview is not approval and no execution tool is available."
+        "Continue through outbound and any return selection (or select_fare/select_fare_option for cash fares), then review passenger details, the party total, taxes, baggage, refund/change terms and payment or miles requirements.",
+        "Only the human may complete a booking, hold or purchase in the website. This preview is not approval and performs no booking or hold."
       ] };
     } catch {
       return aaFail("site_changed", "The rendered flight or fare format is not recognized. Nothing was selected or reserved.");

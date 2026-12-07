@@ -151,7 +151,7 @@ test("malformed input and pretend confirmation fail before reading any page stat
 });
 
 test("unrelated pages, login, challenges and rate limits are explicit and never success", async () => {
-  for (const [settings, expected] of [[{ path: "/homePage.do" }, "wrong_page"], [{ origin: "https://creditcards.aa.com" }, "wrong_page"], [{ title: "Challenge Validation" }, "blocked"], [{ title: "Access Denied" }, "blocked"], [{ title: "Too many requests" }, "rate_limited"], [{ path: "/loyalty/login" }, "login_required"], [{ path: "/booking/choose-flights/2" }, "wrong_page"]]) {
+  for (const [settings, expected] of [[{ path: "/homePage.do" }, "wrong_page"], [{ origin: "https://creditcards.aa.com" }, "wrong_page"], [{ title: "Challenge Validation" }, "blocked"], [{ title: "Access Denied" }, "blocked"], [{ title: "Too many requests" }, "rate_limited"], [{ path: "/loyalty/login" }, "login_required"], [{ origin: "https://login.aa.com", path: "/login" }, "login_required"], [{ origin: "https://login.aa.com", path: "/login", title: "Challenge Validation" }, "blocked"], [{ path: "/booking/choose-flights/2" }, "wrong_page"]]) {
     const p = page(settings); assert.equal((await p.run("get_fare_options", {})).status, expected);
     assert.equal((await p.run("prepare_itinerary", { option_id: "aa_" + "0".repeat(64) })).status, expected);
   }
@@ -268,4 +268,30 @@ test("a loaded calendar date without a price has no amount, but a malformed pric
   assert.equal(out.status, "ok"); assert.equal(out.calendar[0].amount, null); assert.equal(out.calendar[0].currency_symbol, null);
   p.days[0].querySelector(".weekly-price").textContent = "$2,86";
   assert.equal((await p.run("get_fare_options", {})).status, "site_changed");
+});
+
+test("get_fare_options accepts omitted input and rejects zero fare amounts", async () => {
+  const p = page();
+  const out = await p.run("get_fare_options", undefined);
+  assert.equal(out.status, "ok"); assert.equal(out.offset, 0);
+  for (const [award, raw] of [[false, "$0"], [true, "0K"]]) {
+    const zeroPage = page({ award, rows: [row({ award, fares: [fare({ award, value: raw })] })] });
+    assert.equal((await zeroPage.run("get_fare_options", {})).status, "site_changed");
+  }
+});
+
+test("search_flights skips aria-disabled fare buttons and filters empty operatingAirlines", async () => {
+  const p = searchHarness(true);
+  const ariaDisabled = fare({ award: true, value: "not-a-price" });
+  ariaDisabled.getAttribute = (attr) => (attr === "aria-disabled" ? "true" : null);
+  const valid = fare({ award: true, value: "10.5K" });
+  const r = row({ award: true, fares: [ariaDisabled, valid] });
+  const baseAll = r.querySelectorAll;
+  r.querySelectorAll = (sel) => sel === ".operated-by" ? [node("   "), node("Envoy Air as American Eagle")] : baseAll(sel);
+  p.row.querySelectorAll = r.querySelectorAll;
+  const out = plain(await p.def.execute(p.input));
+  assert.equal(out.status, "ok");
+  assert.ok(conforms(p.def.tool.outputSchema, out), JSON.stringify(out));
+  assert.equal(out.flights[0].price.miles, 10500);
+  assert.deepEqual(out.flights[0].operatingAirlines, ["Envoy Air as American Eagle"]);
 });

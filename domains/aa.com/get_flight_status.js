@@ -148,16 +148,17 @@
     };
     const short = (value) => {
       const clean = text(value, 40);
-      return clean && /^[A-Za-z0-9 -]{1,10}$/.test(clean) ? clean : null;
+      return clean && /^[A-Za-z0-9 \/-]{1,30}$/.test(clean) ? clean : null;
     };
     const code = (value) => (typeof value === "string" && /^[A-Z0-9]{2,4}$/.test(value) ? value : null);
     const airport = (value) => (typeof value === "string" && /^[A-Z]{3}$/.test(value) ? value : null);
     const time = (value) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value) ? value : null);
     const flag = (value) => (typeof value === "boolean" ? value : null);
+    if (context?.signal?.aborted) return failure("error", "The request to American was cancelled before sending; nothing was requested.");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
-    if (context?.signal?.aborted) controller.abort();
-    context?.signal?.addEventListener?.("abort", () => controller.abort());
+    const onAbort = () => controller.abort();
+    context?.signal?.addEventListener?.("abort", onAbort, { once: true });
     let res, body, raw;
     try {
       res = await fetch("/flightinfo/v1.2/", {
@@ -172,6 +173,7 @@
       return failure("error", controller.signal.aborted ? "The request to American timed out or was cancelled; the outcome is unknown and nothing was changed." : "The request to American failed; no flight-status answer was observed.");
     } finally {
       clearTimeout(timer);
+      context?.signal?.removeEventListener?.("abort", onAbort);
     }
     if (/json/i.test(res.headers.get("content-type") || "")) {
       try { body = JSON.parse(raw); } catch { /* handled below as site_changed */ }
@@ -184,7 +186,7 @@
       return failure("site_changed", "American's flight-status service did not answer in the expected shape (HTTP " + res.status + "); its request or response format may have changed.", res.status);
     if (body.flights.length === 0)
       return failure("no_results", "American lists no flight AA " + flight_number + " departing on " + input.date + ". It may not operate that day, or the date may be outside what American's flight status keeps.", 200);
-    if (body.flights.some((f) => !f || typeof f !== "object" || String(Number(f.flightNumber)) !== flight_number))
+    if (body.flights.some((f) => !f || typeof f !== "object" || (typeof f.flightNumber !== "string" && typeof f.flightNumber !== "number") || !/^[0-9]{1,4}$/.test(String(f.flightNumber)) || String(Number(f.flightNumber)) !== flight_number))
       return failure("site_changed", "American returned a row for a different flight number than requested; not returning it.", 200);
     const flights = body.flights.slice(0, 10).map((f) => {
       const dep = f.departureInfo || {};
@@ -206,7 +208,7 @@
         diverted: flag(info.diverted),
         landed: flag(info.landed),
         in_flight: flag(info.inFlight),
-        passenger_message: text(passenger.shortMessage || passenger.longMessage, 500),
+        passenger_message: text(passenger.shortMessage, 500) || text(passenger.longMessage, 500),
         departure: { airport_code: airport(dep.airportCode), city: text(dep.cityName), terminal: short(dep.terminal), gate: short(dep.gate), scheduled: time(dep.scheduledDepartureTime), estimated: time(dep.estimatedDepartureTime), actual: time(dep.actualDepartureTime), scheduled_boarding: time(dep.scheduledBoardingTime), estimated_boarding: time(dep.estimatedBoardingTime) },
         arrival: { airport_code: airport(arr.airportCode), city: text(arr.cityName), terminal: short(arr.terminal), gate: short(arr.gate), baggage_claim: short(arr.baggageClaim), scheduled: time(arr.scheduledArrivalTime), estimated: time(arr.estimatedArrivalTime), actual: time(arr.actualArrivalTime) },
         aircraft: { name: text(equipment.displayName), code: code(equipment.equipmentCode) },

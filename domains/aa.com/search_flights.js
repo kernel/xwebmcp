@@ -501,7 +501,7 @@
                   const prices = [...row.querySelectorAll("button.btn-flight")]
                     .map((b) => {
                       const raw = text(b.querySelector(".per-pax-amount"));
-                      if (!raw || b.disabled) return null;
+                      if (!raw || b.disabled || b.getAttribute?.("aria-disabled") === "true") return null;
                       if (expected.pay_with === "miles") {
                         const match = raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i);
                         const addon = text(b.querySelector('.per-pax-addon')).match(/^\+\s*([\p{Sc}A-Z]{1,5})((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
@@ -575,7 +575,7 @@
                     transportTypes,
                     operatingAirlines: [
                       ...row.querySelectorAll(".operated-by"),
-                    ].slice(0, 6).map(e => text(e).slice(0, 100)),
+                    ].map(e => text(e).slice(0, 100)).filter(Boolean).slice(0, 6),
                     departureAirport,
                     arrivalAirport,
                     departureTime: dep.value,
