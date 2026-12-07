@@ -615,9 +615,10 @@
                 : exact < parsed.length
                   ? `${exact} exact ${input.origin}–${input.destination} options and ${parsed.length - exact} nearby-airport alternatives; inspect matchesRequestedAirports.`
                   : `All ${exact} rows match ${input.origin}–${input.destination}.`;
+            const coverage = parsed.length < s.total ? ` Showing ${parsed.length} of ${s.total} results reported by American.` : "";
             return output(
               exact === 0 ? "alternatives_only" : "ok",
-              `${scope} Up to 100 first-page outbound options; airport-local times; lowest displayed per-person ${input.pay_with === "miles" ? "award miles plus taxes" : "from-fares"}. Round-trip fares do not specify a selected return flight. Currency symbol is preserved without guessing its ISO code.`,
+              `${scope}${coverage} Up to 100 first-page outbound options; airport-local times; lowest displayed per-person ${input.pay_with === "miles" ? "award miles plus taxes" : "from-fares"}. Round-trip fares do not specify a selected return flight. Currency symbol is preserved without guessing its ISO code.`,
               parsed,
               s.total,
             );

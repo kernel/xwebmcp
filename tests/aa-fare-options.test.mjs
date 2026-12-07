@@ -369,6 +369,7 @@ test("airport-match statements are scoped to the returned rows", async () => {
   assert.equal(out.exactMatchCount, 0);
   assert.equal(out.status, "alternatives_only");
   assert.match(out.message, /100 returned options/);
+  assert.match(out.message, /100 of 101 results/);
 });
 
 test("a cash-only form submits cash and declines an award search", async () => {
