@@ -203,7 +203,6 @@ function searchHarness(award, { rows = [row({ award })], hasMilesControl = true 
     pageInfo: async () => ({ url: location.href }),
     js: async (fn, options) => {
       const code = fn.toString();
-      if (code.includes("const text =")) return vm.runInNewContext(`(${code})(expected)`, { expected: input, document: resultsDocument, location });
       if (code.includes("const form =")) return true;
       if (code.includes("const errors =")) return vm.runInNewContext(`(${code})(arg)`, { arg: options?.arg, document: resultsDocument, location });
       if (code.includes("const val =")) return { origin: input.origin, destination: input.destination, depart: `${inputDate.slice(5,7)}/${inputDate.slice(8,10)}/${inputDate.slice(0,4)}`, trip: "oneWay", miles: hasMilesControl ? paidWithMiles : undefined };
@@ -552,4 +551,41 @@ test("a visible zero count on settled outbound award results reports no flights"
   const out = await p.def.execute(p.input);
   assert.equal(out.status, "no_results");
   assert.equal(out.totalResults, 0);
+});
+
+test("search reads the result count and fare before a queued refresh", async () => {
+  const p = searchHarness(false);
+  const amount = p.row.querySelector("button.btn-flight").querySelector(".per-pax-amount");
+  const queryAll = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
+  p.resultsDocument.querySelectorAll = selector => {
+    if (selector === ".result-count" && p.clicks.includes("input[type=submit][value=Search]")) {
+      queueMicrotask(() => {
+        p.resultsDocument.readyState = "interactive";
+        amount.textContent = "$500";
+      });
+    }
+    return queryAll(selector);
+  };
+  const found = await p.def.execute(p.input);
+  assert.equal(p.resultsDocument.readyState, "interactive");
+  assert.equal(found.status, "ok");
+  assert.equal(found.totalResults, 1);
+  assert.equal(found.flights[0].price.amount, 286);
+});
+
+test("listing and preparing use the visible selected date, not a hidden previous selection", async () => {
+  const p = page();
+  const old = node("", {}, {}, { id: "carousel-2026-10-14", getClientRects: () => [] });
+  p.days.unshift(old);
+  const queryAll = p.globals.document.querySelectorAll;
+  p.globals.document.querySelectorAll = selector => selector.includes("button.selected-slide") ? [old, p.selected] : queryAll(selector);
+  const listed = await p.run("get_fare_options", {});
+  assert.equal(listed.status, "ok");
+  assert.deepEqual(listed.calendar.filter(d => d.selected).map(d => d.date), [date]);
+  assert.equal(listed.options[0].departure_date, date);
+  const prepared = await p.run("prepare_itinerary", { option_id: listed.options[0].option_id });
+  assert.equal(prepared.status, "prepared");
+  assert.deepEqual(prepared.option, listed.options[0]);
+  p.selected.checkVisibility = () => false;
+  assert.equal((await p.run("get_fare_options", {})).status, "site_changed");
 });

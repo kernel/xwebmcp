@@ -158,7 +158,7 @@
       const count = aaText(state.count).match(/^([\d,]+)\s+results?$/i);
       if (!count) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
       if (Number(count[1].replaceAll(",", "")) === 0) return { failure: aaFail("no_results", "The site explicitly reports zero flight results.") };
-      const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')];
+      const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')].filter(aaVisible);
       if (dates.length !== 1) return { failure: aaFail("site_changed", "Exactly one selected departure date is required for an unambiguous preview.") };
       const departure_date = dates[0].id.slice(9);
       if (!aaValidDate(departure_date)) return { failure: aaFail("site_changed", "The selected departure date is invalid.") };

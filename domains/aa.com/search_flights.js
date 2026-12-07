@@ -191,9 +191,10 @@
         message,
         flights = [],
         totalResults = null,
+        url,
       ) => ({
         status,
-        resultsUrl: (await pageInfo()).url.split(/[?#]/)[0],
+        resultsUrl: url ?? (await pageInfo()).url.split(/[?#]/)[0],
         resultCount: flights.length,
         totalResults,
         exactMatchCount: flights.filter((f) => f.matchesRequestedAirports)
@@ -251,14 +252,15 @@
       if (context?.signal?.aborted) return output("error", "Cancelled before search interaction.");
       const date = (s) => `${s.slice(5, 7)}/${s.slice(8, 10)}/${s.slice(0, 4)}`;
       const priceSelector = input.pay_with === "miles" ? ".flight-row .per-pax-amount" : ".slice-details .per-pax-amount";
-      const state = async () =>
-        js((selector) => {
+      const state = (submitted = false) =>
+        js(({ submitted, selector, expected }) => {
           const visible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
           if (
             /Challenge Validation|Access Denied/i.test(document.title) ||
             document.querySelector('iframe[src*="challenge-assets"]')
           )
             return { kind: "blocked" };
+          if (!submitted) return { kind: "waiting" };
           const errors = [
             ...document.querySelectorAll(
               "[role=alert],.error,.error-message,.message",
@@ -288,25 +290,162 @@
           const state = aaResultsState(visible);
           if (state.loading) return { kind: "waiting" };
           const count = state.count?.textContent?.match(/([\d,]+)\s+results?/i);
-          if (count) {
-            const total = Number(count[1].replaceAll(",", ""));
-            if (total === 0) return { kind: "no_results", total };
-            if ([...document.querySelectorAll(selector)].some(e => visible(e) && e.textContent.trim()))
-              return { kind: "results", total };
+          const total = count ? Number(count[1].replaceAll(",", "")) : null;
+          if (total === 0) return { kind: "no_results", total };
+          if (total === null || ![...document.querySelectorAll(selector)].some(e => visible(e) && e.textContent.trim())) {
+            const empty = [
+              ...errors,
+              ...[...document.querySelectorAll(".no-results h2")]
+                .filter(visible)
+                .map((e) => e.textContent.trim()),
+            ].find((t) =>
+              /no flights (are |were )?(available|found)|could(n.t| not) find (any )?flights|no results/i.test(
+                t,
+              ),
+            );
+            if (empty) return { kind: "no_results", total: 0 };
+            return { kind: "waiting", errors };
           }
-          const empty = [
-            ...errors,
-            ...[...document.querySelectorAll(".no-results h2")]
-              .filter(visible)
-              .map((e) => e.textContent.trim()),
-          ].find((t) =>
-            /no flights (are |were )?(available|found)|could(n.t| not) find (any )?flights|no results/i.test(
-              t,
-            ),
-          );
-          if (empty) return { kind: "no_results", total: 0 };
-          return { kind: "waiting", errors };
-        }, { arg: priceSelector });
+          const text = (e) =>
+            (e?.textContent ?? "").replace(/\s+/g, " ").trim();
+          const rows = [
+            ...document.querySelectorAll(expected.pay_with === "miles" ? ".flight-row" : ".slice-details"),
+          ].filter(visible);
+          const flights = [];
+          for (const [index, row] of rows.entries()) {
+            const offered = [...row.querySelectorAll("button.btn-flight")].filter(b => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+            if (!offered.length) continue;
+            const get = (sel) => text(row.querySelector(sel));
+            const numbers = [
+              ...row.querySelectorAll(".flight-number"),
+            ].map(text);
+            const modes = [
+              ...row.querySelectorAll(".transportation-type"),
+            ].map((e) =>
+              e.querySelector(".plane")
+                ? "flight"
+                : e.querySelector(".bus")
+                  ? "bus"
+                  : e.querySelector(".train")
+                    ? "train"
+                    : "unknown",
+            );
+            const transportTypes = expected.pay_with === "miles" && !modes.length ? numbers.map(() => "unknown") : modes;
+            const time = (sel) => {
+              const raw = get(sel),
+                m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
+              if (!m) throw Error(`Row ${index + 1}: missing time`);
+              return {
+                value: `${m[1].padStart(2, "0")}:${m[2]} ${m[3]}`,
+                offset: Number(raw.match(/[+-]\d+/)?.[0] ?? 0),
+              };
+            };
+            const prices = offered
+              .map((b) => {
+                const displayed = selector => text([...b.querySelectorAll(selector)].find(visible));
+                const raw = displayed(".per-pax-amount");
+                if (!raw) return null;
+                if (expected.pay_with === "miles") {
+                  const match = raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i);
+                  const addon = displayed(".per-pax-addon").match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
+                  const label = text(b.querySelector('.hidden-product-type'));
+                  const detail = text(b.querySelector('.trip-type'));
+                  const basis = /Round trip/i.test(detail) ? "roundTrip" : /One way/i.test(detail) ? "oneWay" : null;
+                  const [whole, fraction = ""] = match ? match[1].replaceAll(',', '').split('.') : [];
+                  const miles = !match || (fraction && !match[2]) ? NaN : match[2] ? Number(whole) * 1000 + Number(fraction.padEnd(3, '0')) : Number(whole);
+                  if (!Number.isInteger(miles) || miles < 1 || !addon || !label || basis !== expected.tripType)
+                    throw Error(`Row ${index + 1}: unrecognized award format`);
+                  return { miles, tax_amount: Number(addon[2].replaceAll(',', '')), currency_symbol: addon[1].trim(), basis, per_person: true, fare_label: label.slice(0, 80) };
+                }
+                const match = raw.match(
+                  /^([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u,
+                );
+                const label = text(
+                  b.querySelector(".hidden-product-group"),
+                );
+                const detail = text(
+                  b.querySelector(".a11y-drawer-button-text"),
+                );
+                const basis = /Round trip/i.test(detail)
+                  ? "roundTrip"
+                  : /One way/i.test(detail)
+                    ? "oneWay"
+                    : null;
+                if (
+                  !match ||
+                  !label ||
+                  !basis ||
+                  !/per person/i.test(detail) ||
+                  basis !== expected.tripType
+                )
+                  throw Error(
+                    `Row ${index + 1}: unrecognized fare format`,
+                  );
+                return {
+                  amount: Number(match[2].replaceAll(",", "")),
+                  currencySymbol: match[1].trim(),
+                  basis,
+                  perPerson: true,
+                  fareLabel: label,
+                };
+              })
+              .filter(Boolean)
+              .sort((a, b) => expected.pay_with === "miles" ? a.miles - b.miles || a.tax_amount - b.tax_amount : a.amount - b.amount);
+            if (!prices.length) continue;
+            const dep = time(expected.pay_with === "miles" ? ".origin .flt-times" : ".origin .time"),
+              arr = time(expected.pay_with === "miles" ? ".destination .flt-times" : ".destination .time");
+            const duration = get(".duration"),
+              h = duration.match(/(\d+)h/),
+              m = duration.match(/(\d+)m/);
+            const minutes =
+              Number(h?.[1] ?? 0) * 60 + Number(m?.[1] ?? 0);
+            const stopText = get(".stops"),
+              stops = /Nonstop/i.test(stopText)
+                ? 0
+                : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
+            const departureAirport = get(".origin .city-code"),
+              arrivalAirport = get(".destination .city-code");
+            if (
+              !numbers.length || numbers.length > 6 ||
+              transportTypes.length !== numbers.length ||
+              numbers.some(
+                (n) => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n),
+              ) ||
+              !/^[A-Z]{3}$/.test(departureAirport) ||
+              !/^[A-Z]{3}$/.test(arrivalAirport) ||
+              !minutes ||
+              !Number.isInteger(stops) ||
+              stops < 0 ||
+              (expected.pay_with !== "miles" && prices[0].amount <= 0) ||
+              arr.offset < -1 ||
+              arr.offset > 3
+            )
+              throw Error(`Row ${index + 1}: incomplete flight data`);
+            flights.push({
+              airline: [
+                ...new Set(numbers.map((n) => n.split(" ")[0])),
+              ].join("/"),
+              flightNumbers: numbers,
+              transportTypes,
+              operatingAirlines: [
+                ...row.querySelectorAll(".operated-by"),
+              ].map(e => text(e).slice(0, 100)).filter(Boolean).slice(0, 6),
+              departureAirport,
+              arrivalAirport,
+              departureTime: dep.value,
+              arrivalTime: arr.value,
+              arrivalDayOffset: arr.offset,
+              durationMinutes: minutes,
+              stops,
+              matchesRequestedAirports:
+                departureAirport === expected.origin &&
+                arrivalAirport === expected.destination,
+              price: prices[0],
+            });
+            if (flights.length === 100) break;
+          }
+          return { kind: "results", total, flights, url: location.origin + location.pathname };
+        }, { arg: { submitted, selector: priceSelector, expected: input } });
       try {
         const searchReady = await js(() => {
           if (
@@ -459,7 +598,7 @@
         });
         while (Date.now() < deadline) {
           if (context?.signal?.aborted) return output("error", "Search observation cancelled; no flight was selected or reserved. Do not retry automatically.");
-          const s = await state();
+          const s = await state(true);
           if (s.kind === "blocked")
             return output(
               "blocked",
@@ -473,151 +612,7 @@
               0,
             );
           if (s.kind === "results") {
-            const parsed = await js(
-              (expected) => {
-                const text = (e) =>
-                  (e?.textContent ?? "").replace(/\s+/g, " ").trim();
-                const visible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
-                const rows = [
-                  ...document.querySelectorAll(expected.pay_with === "miles" ? ".flight-row" : ".slice-details"),
-                ].filter(visible);
-                const flights = [];
-                for (const [index, row] of rows.entries()) {
-                  const offered = [...row.querySelectorAll("button.btn-flight")].filter(b => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
-                  if (!offered.length) continue;
-                  const get = (sel) => text(row.querySelector(sel));
-                  const numbers = [
-                    ...row.querySelectorAll(".flight-number"),
-                  ].map(text);
-                  const modes = [
-                    ...row.querySelectorAll(".transportation-type"),
-                  ].map((e) =>
-                    e.querySelector(".plane")
-                      ? "flight"
-                      : e.querySelector(".bus")
-                        ? "bus"
-                        : e.querySelector(".train")
-                          ? "train"
-                          : "unknown",
-                  );
-                  const transportTypes = expected.pay_with === "miles" && !modes.length ? numbers.map(() => "unknown") : modes;
-                  const time = (sel) => {
-                    const raw = get(sel),
-                      m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
-                    if (!m) throw Error(`Row ${index + 1}: missing time`);
-                    return {
-                      value: `${m[1].padStart(2, "0")}:${m[2]} ${m[3]}`,
-                      offset: Number(raw.match(/[+-]\d+/)?.[0] ?? 0),
-                    };
-                  };
-                  const prices = offered
-                    .map((b) => {
-                      const displayed = selector => text([...b.querySelectorAll(selector)].find(visible));
-                      const raw = displayed(".per-pax-amount");
-                      if (!raw) return null;
-                      if (expected.pay_with === "miles") {
-                        const match = raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i);
-                        const addon = displayed(".per-pax-addon").match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
-                        const label = text(b.querySelector('.hidden-product-type'));
-                        const detail = text(b.querySelector('.trip-type'));
-                        const basis = /Round trip/i.test(detail) ? "roundTrip" : /One way/i.test(detail) ? "oneWay" : null;
-                        const [whole, fraction = ""] = match ? match[1].replaceAll(',', '').split('.') : [];
-                        const miles = !match || (fraction && !match[2]) ? NaN : match[2] ? Number(whole) * 1000 + Number(fraction.padEnd(3, '0')) : Number(whole);
-                        if (!Number.isInteger(miles) || miles < 1 || !addon || !label || basis !== expected.tripType)
-                          throw Error(`Row ${index + 1}: unrecognized award format`);
-                        return { miles, tax_amount: Number(addon[2].replaceAll(',', '')), currency_symbol: addon[1].trim(), basis, per_person: true, fare_label: label.slice(0, 80) };
-                      }
-                      const match = raw.match(
-                        /^([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u,
-                      );
-                      const label = text(
-                        b.querySelector(".hidden-product-group"),
-                      );
-                      const detail = text(
-                        b.querySelector(".a11y-drawer-button-text"),
-                      );
-                      const basis = /Round trip/i.test(detail)
-                        ? "roundTrip"
-                        : /One way/i.test(detail)
-                          ? "oneWay"
-                          : null;
-                      if (
-                        !match ||
-                        !label ||
-                        !basis ||
-                        !/per person/i.test(detail) ||
-                        basis !== expected.tripType
-                      )
-                        throw Error(
-                          `Row ${index + 1}: unrecognized fare format`,
-                        );
-                      return {
-                        amount: Number(match[2].replaceAll(",", "")),
-                        currencySymbol: match[1].trim(),
-                        basis,
-                        perPerson: true,
-                        fareLabel: label,
-                      };
-                    })
-                    .filter(Boolean)
-                    .sort((a, b) => expected.pay_with === "miles" ? a.miles - b.miles || a.tax_amount - b.tax_amount : a.amount - b.amount);
-                  if (!prices.length) continue;
-                  const dep = time(expected.pay_with === "miles" ? ".origin .flt-times" : ".origin .time"),
-                    arr = time(expected.pay_with === "miles" ? ".destination .flt-times" : ".destination .time");
-                  const duration = get(".duration"),
-                    h = duration.match(/(\d+)h/),
-                    m = duration.match(/(\d+)m/);
-                  const minutes =
-                    Number(h?.[1] ?? 0) * 60 + Number(m?.[1] ?? 0);
-                  const stopText = get(".stops"),
-                    stops = /Nonstop/i.test(stopText)
-                      ? 0
-                      : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
-                  const departureAirport = get(".origin .city-code"),
-                    arrivalAirport = get(".destination .city-code");
-                  if (
-                    !numbers.length || numbers.length > 6 ||
-                    transportTypes.length !== numbers.length ||
-                    numbers.some(
-                      (n) => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n),
-                    ) ||
-                    !/^[A-Z]{3}$/.test(departureAirport) ||
-                    !/^[A-Z]{3}$/.test(arrivalAirport) ||
-                    !minutes ||
-                    !Number.isInteger(stops) ||
-                    stops < 0 ||
-                    (expected.pay_with !== "miles" && prices[0].amount <= 0) ||
-                    arr.offset < -1 ||
-                    arr.offset > 3
-                  )
-                    throw Error(`Row ${index + 1}: incomplete flight data`);
-                  flights.push({
-                    airline: [
-                      ...new Set(numbers.map((n) => n.split(" ")[0])),
-                    ].join("/"),
-                    flightNumbers: numbers,
-                    transportTypes,
-                    operatingAirlines: [
-                      ...row.querySelectorAll(".operated-by"),
-                    ].map(e => text(e).slice(0, 100)).filter(Boolean).slice(0, 6),
-                    departureAirport,
-                    arrivalAirport,
-                    departureTime: dep.value,
-                    arrivalTime: arr.value,
-                    arrivalDayOffset: arr.offset,
-                    durationMinutes: minutes,
-                    stops,
-                    matchesRequestedAirports:
-                      departureAirport === expected.origin &&
-                      arrivalAirport === expected.destination,
-                    price: prices[0],
-                  });
-                  if (flights.length === 100) break;
-                }
-                return flights;
-              },
-              { arg: input },
-            );
+            const parsed = s.flights;
             if (!parsed.length)
               return output(
                 "error",
@@ -638,6 +633,7 @@
               `${scope}${coverage} Up to 100 first-page outbound options; airport-local times; lowest displayed per-person ${input.pay_with === "miles" ? "award miles plus taxes" : "from-fares"}. Round-trip fares do not specify a selected return flight. Currency symbol is preserved without guessing its ISO code.`,
               parsed,
               s.total,
+              s.url,
             );
           }
           if (s.errors?.length)
