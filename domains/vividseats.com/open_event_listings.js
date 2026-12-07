@@ -95,22 +95,28 @@
           limit: { type: "integer", minimum: 1, maximum: 50, default: 20, description: "Most listing rows to return." }
         }
       },
-      outputSchema: vslEnvelopeSchema({ statuses: ["ok", "no_listings", "not_ready", "not_found", "wrong_page", "invalid_input"] }),
+      outputSchema: vslEnvelopeSchema({ statuses: ["ok", "no_listings", "not_ready", "not_found", "wrong_page", "invalid_input", "canceled"] }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
-    execute: async (input) => {
+    execute: async (input, context) => {
+      const signal = context?.signal;
       const args = input && typeof input === "object" && !Array.isArray(input) ? input : {};
       const limit = args.limit ?? 20;
       let target = null;
       try {
         const url = new URL(String(args.event));
-        if (url.protocol === "https:" && url.hostname === "www.vividseats.com" && !url.username && !url.password && !url.port && /^\/[A-Za-z0-9._~%-]{1,300}\/production\/\d{1,12}$/.test(url.pathname)) target = url;
+        if (url.protocol === "https:" && url.hostname === "www.vividseats.com" && !url.username && !url.password && !url.port && /^\/[A-Za-z0-9._~%-]{1,300}\/production\/[1-9]\d{0,11}\/?$/.test(url.pathname)) target = url;
       } catch { /* not a URL */ }
       const valid = input === args && Object.keys(args).every(k => ["event", "quantity", "limit"].includes(k)) && target
         && (args.quantity === undefined || (Number.isInteger(args.quantity) && args.quantity >= 1 && args.quantity <= 8))
         && Number.isInteger(limit) && limit >= 1 && limit <= 50;
+      const emptyEnvelope = (status, message, nextSteps = []) => ({
+        status, message, page: null, view: null,
+        results: { state: "loading", announced_listings: null, rendered_rows: 0, skipped_rows: 0, offset: 0, limit: valid ? limit : 0, returned_rows: 0, next_offset: null, more_on_page: false },
+        listings: [], price_group_id: null, warnings: [], registered_tools: { known: false, names: [] }, available_actions: [], next_steps: nextSteps
+      });
       // Reads the page the tab shows, as list_listings does.
-      const read = settle => js(async (arg) => {
+      const readOnce = settle => js(async (arg) => {
         // @xwebmcp-inline lib/vividseats-listings-read.js
         // Vivid Seats event-page model shared by the vividseats.com listings tools. It reads the listings panel (rows and the
         // page's "N listings" count) and the state of the page's own quantity, price, deal score, perks, zone and sort controls,
@@ -157,10 +163,10 @@
           perks: vslQ('[data-testid="show-type-filter-button"]'),
           sort: vslQ('[data-testid="listing-sort-label"]'),
           clear: vslQ('[data-testid="clear-filters-button"]'),
-          // The page renders each zone button more than once; one per zone, preferring a visible copy.
+          // The page renders each zone button more than once; keep one visible copy per zone.
           zones: [...vslAll('[data-testid^="group-button-"]').reduce((seen, b) => {
             const id = b.getAttribute("data-testid");
-            if (/^group-button-\d+$/.test(id) && (!seen.has(id) || (!vslVisible(seen.get(id)) && vslVisible(b)))) seen.set(id, b);
+            if (/^group-button-\d+$/.test(id) && vslVisible(b) && !seen.has(id)) seen.set(id, b);
             return seen;
           }, new Map()).values()]
         });
@@ -174,7 +180,7 @@
           const link = id => vslText(heading?.querySelector('[data-testid="' + id + '"]')) || null;
           const date = heading?.querySelector('[data-testid="more-info-button"]')?.parentElement;
           return {
-            url: location.origin + location.pathname, production_id: vslProductionId(),
+            url: location.origin + location.pathname.replace(/\/$/, ""), production_id: vslProductionId(),
             event_name: link("production-detail-bar-performer-link"), venue: link("production-detail-bar-venue-link"),
             date_text: date ? [...date.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(" ").replace(/\s+/g, " ").trim() || null : null,
             quantity_prompt: !!vslQuantityPrompt()
@@ -207,7 +213,7 @@
           const id = node.getAttribute("data-listingid");
           const section = vslAll("[data-testid]", node).map(e => [e.getAttribute("data-testid"), vslText(e)]).find(([t, x]) => x && t === x)?.[1] ?? null;
           const rowText = vslText(node.querySelector('[data-testid="row"]')).replace(/^Row\s*/i, "") || node.getAttribute("data-rowid") || null;
-          const tickets = /(\d+)(?:\s*[–-]\s*(\d+))?\s+tickets?\b/i.exec(vslText(node.querySelector('[id^="section-"]')) || vslText(node));
+          const tickets = /([1-9]\d*)(?:\s*[–-]\s*([1-9]\d*))?\s+tickets?\b/i.exec(vslText(node.querySelector('[id^="section-"]')) || vslText(node));
           const priceText = (node.getAttribute("data-price") || vslText(node.querySelector('[data-testid="listing-price"]')).replace(/Original Price/i, "")).trim();
           const price = vslDollars(priceText);
           const scoreText = vslText(node.querySelector('[data-testid="deal-score-value"]')) || node.getAttribute("data-dealscore");
@@ -271,18 +277,22 @@
           const c = s.controls;
           add("list_listings", ready, false, win && win.next_offset !== null ? { offset: win.next_offset } : { offset: 0 }, ready ? "Reads the loaded rows again; never changes the page." : "The panel has no listings to read yet.");
           const quantityOffered = prompt || !!c.quantity;
-          add("set_ticket_quantity", quantityOffered && s.state !== "error", true, { quantity: s.view.quantity === 2 ? 1 : 2 },
-            !quantityOffered ? "The page shows no quantity control." : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
+          add("set_ticket_quantity", quantityOffered && ready, true, { quantity: s.view.quantity === 2 ? 1 : 2 },
+            !quantityOffered ? "The page shows no quantity control." : !ready ? (s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.") : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
             { quantity: [1, 2, 3, 4, 5, 6, 7, 8] });
           const actionable = ready && !prompt;
           const blocked = prompt ? "Answer the page's 'How many tickets?' prompt first (set_ticket_quantity)." : s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.";
           add("set_listing_sort", actionable && !!c.sort, true, { sort: s.view.sort === "deal_score" ? "lowest_price" : "deal_score" },
             !c.sort ? "The page shows no sort control." : actionable ? "Chooses an entry in the page's sort menu." : blocked, { sort: Object.keys(VSL_SORTS) });
           const zoneNames = s.view.zones.map(z => z.name);
+          const filterInput = c.price ? (s.view.deal_score_min === null ? { deal_score_min: 8 } : { deal_score_min: null })
+            : s.view.zones.length ? { zones: s.view.zones[0].selected ? [] : [s.view.zones[0].name] }
+            : c.perks ? { perks: s.view.perks.includes("super_seller") ? [] : ["super_seller"] }
+            : null;
           add("set_listing_filters", actionable && !!(c.price || c.perks || c.zones.length), true,
-            s.view.deal_score_min === null ? { deal_score_min: 8 } : { deal_score_min: null },
+            filterInput,
             actionable ? "Sets the page's price range, deal score, perks and zones through their own controls, or presses Clear." : blocked,
-            { deal_score_min: [...VSL_DEAL_SCORES, null], perks: Object.keys(VSL_PERKS), zones: zoneNames });
+            { deal_score_min: c.price ? [...VSL_DEAL_SCORES, null] : [], perks: c.perks ? Object.keys(VSL_PERKS) : [], zones: zoneNames });
           const more = s.more_on_page;
           add("show_more_listings", actionable && more, true, {}, more ? "Scrolls the listings panel to its end once so the page loads its next rows." : "The panel has loaded every listing it announces.");
           const row = rows[win ? win.offset : 0] || rows[0];
@@ -349,9 +359,19 @@
         // @xwebmcp-end
         return (await vslRead({ self: "open_event_listings", limit: arg.limit, settle_ms: arg.settle })).envelope;
       }, { arg: { limit: valid ? limit : 0, settle } });
+      const read = async settle => {
+        try { return await readOnce(settle); } catch {
+          if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled.");
+          await waitMs(300);
+          try { return await readOnce(settle); } catch { return emptyEnvelope("not_ready", "The page navigated or reloaded while being read."); }
+        }
+      };
+      if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled before navigating.");
       if (!valid) return { ...await read(0), status: "invalid_input", message: "Pass event as an event url from search_events (https://www.vividseats.com/<slug>/production/<id>), and optionally quantity 1–8 and limit 1–50. The tab was not navigated." };
-      const address = target.origin + target.pathname + (args.quantity ? "?quantity=" + args.quantity : "");
+      const targetPath = target.pathname.replace(/\/$/, "");
+      const address = target.origin + targetPath + (args.quantity ? "?quantity=" + args.quantity : "");
       const deadline = Date.now() + 52000;
+      const REDISCOVER = "The tab now shows a new page: list its WebMCP tools again before calling another tool; earlier tool_refs no longer work.";
       // Vivid Seats' bot protection answers the panel's listings request with an error until the browser has had user
       // input, and the panel does not ask again; a person moves the mouse and reloads, sometimes more than once. The tool
       // does the same through the browser's input pipeline. Its script reports the input in the background and updates
@@ -359,16 +379,19 @@
       // least settle_ms, which grows with each attempt.
       const sensorCookie = () => js(() => (/(?:^|;\s*)bm_s=([^;]*)/.exec(document.cookie) || [])[1] ?? null).catch(() => null);
       const moveMouse = async (settle_ms = 0) => {
+        if (signal?.aborted) return;
         const before = await sensorCookie(), start = Date.now();
         for (const [x, y] of [[420, 360], [560, 430], [700, 520], [820, 600], [640, 480], [500, 400], [600, 450]]) {
+          if (signal?.aborted) return;
           await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }).catch(() => {});
           await waitMs(150);
         }
-        if (!settle_ms) return;
+        if (!settle_ms || signal?.aborted) return;
         const until = Math.min(start + settle_ms + 6000, deadline - 12000);
         let last = await sensorCookie(), since = Date.now();
-        while (Date.now() < until) {
+        while (!signal?.aborted && Date.now() < until) {
           await waitMs(250);
+          if (signal?.aborted) return;
           const now = await sensorCookie();
           if (now !== last) { last = now; since = Date.now(); }
           else if (last !== before && Date.now() - since >= 1000 && Date.now() - start >= settle_ms) break;
@@ -376,36 +399,45 @@
       };
       // A marker in the current document tells the new document apart from it, even when the tab already shows the event.
       const open = async () => {
+        if (signal?.aborted) return false;
         const marker = "vsl-" + Date.now() + "-" + Math.random().toString(36).slice(2);
         await js(m => { window.__vslOpened = m; }, { arg: marker }).catch(() => {});
+        if (signal?.aborted) return false;
         await gotoUrl(address);
         const until = Math.min(Date.now() + 20000, deadline - 8000);
         let loaded = false;
-        while (!loaded && Date.now() < until) {
+        while (!loaded && !signal?.aborted && Date.now() < until) {
           await waitMs(300);
+          if (signal?.aborted) return false;
           loaded = await js(m => window.__vslOpened !== m && document.readyState !== "loading", { arg: marker }).catch(() => false);
         }
         await moveMouse();
         return loaded;
       };
       await moveMouse();
+      if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled before navigating.");
       let loaded = await open();
+      if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled.", [REDISCOVER]);
       let out = await read(Math.max(1000, Math.min(12000, deadline - Date.now())));
       let reloads = 0;
-      while (out.results.state === "error" && Date.now() + 15000 < deadline) {
+      while (!signal?.aborted && out.results.state === "error" && Date.now() + 15000 < deadline) {
         reloads++;
         await moveMouse(1000 + 2000 * reloads);
+        if (signal?.aborted) break;
         loaded = await open();
+        if (signal?.aborted) break;
         out = await read(Math.max(1000, Math.min(10000, deadline - Date.now())));
       }
+      if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled.", [REDISCOVER]);
       const now = (await pageInfo().catch(() => null))?.url || "";
       let shown = null;
       try { shown = new URL(now); } catch { /* keep null */ }
-      if (!shown || shown.pathname !== target.pathname) {
-        return { ...out, status: "not_found", message: "Opening " + address + " " + (shown ? "ended on " + shown.origin + shown.pathname : "did not finish loading") + " instead of the event page; Vivid Seats redirects an unknown or removed event. Find the event again with search_events." };
+      const shownPath = shown ? shown.pathname.replace(/\/$/, "") : null;
+      if (!shown || shown.origin !== target.origin || shownPath !== targetPath) {
+        return { ...out, status: "not_found", message: "Opening " + address + " " + (shown ? "ended on " + shown.origin + shownPath : "did not finish loading") + " instead of the event page; Vivid Seats redirects an unknown or removed event. Find the event again with search_events.", next_steps: [REDISCOVER, ...out.next_steps] };
       }
       // The tab now shows a new document, whose tools have new tool_refs.
-      out.next_steps = ["The tab now shows a new page: list its WebMCP tools again before calling another tool; earlier tool_refs no longer work.", ...out.next_steps];
+      out.next_steps = [REDISCOVER, ...out.next_steps];
       if (!loaded) out.warnings = [...out.warnings, "The page had not finished loading; this is what it showed then."];
       if (reloads) out.warnings = [...out.warnings, "The listings panel showed Vivid Seats' bot-protection error; the tool moved the mouse over the page and reloaded it " + reloads + " time(s)."];
       if (out.results.state === "error") out.message = "The listings panel still shows Vivid Seats' 'Sorry, there was an error' after the tool moved the mouse over the page and reloaded it " + reloads + " time(s). Its bot protection sometimes holds listings back for a minute or more: scroll the page or move the mouse yourself, wait a little, then call open_event_listings again.";

@@ -144,10 +144,10 @@
         perks: vslQ('[data-testid="show-type-filter-button"]'),
         sort: vslQ('[data-testid="listing-sort-label"]'),
         clear: vslQ('[data-testid="clear-filters-button"]'),
-        // The page renders each zone button more than once; one per zone, preferring a visible copy.
+        // The page renders each zone button more than once; keep one visible copy per zone.
         zones: [...vslAll('[data-testid^="group-button-"]').reduce((seen, b) => {
           const id = b.getAttribute("data-testid");
-          if (/^group-button-\d+$/.test(id) && (!seen.has(id) || (!vslVisible(seen.get(id)) && vslVisible(b)))) seen.set(id, b);
+          if (/^group-button-\d+$/.test(id) && vslVisible(b) && !seen.has(id)) seen.set(id, b);
           return seen;
         }, new Map()).values()]
       });
@@ -161,7 +161,7 @@
         const link = id => vslText(heading?.querySelector('[data-testid="' + id + '"]')) || null;
         const date = heading?.querySelector('[data-testid="more-info-button"]')?.parentElement;
         return {
-          url: location.origin + location.pathname, production_id: vslProductionId(),
+          url: location.origin + location.pathname.replace(/\/$/, ""), production_id: vslProductionId(),
           event_name: link("production-detail-bar-performer-link"), venue: link("production-detail-bar-venue-link"),
           date_text: date ? [...date.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(" ").replace(/\s+/g, " ").trim() || null : null,
           quantity_prompt: !!vslQuantityPrompt()
@@ -194,7 +194,7 @@
         const id = node.getAttribute("data-listingid");
         const section = vslAll("[data-testid]", node).map(e => [e.getAttribute("data-testid"), vslText(e)]).find(([t, x]) => x && t === x)?.[1] ?? null;
         const rowText = vslText(node.querySelector('[data-testid="row"]')).replace(/^Row\s*/i, "") || node.getAttribute("data-rowid") || null;
-        const tickets = /(\d+)(?:\s*[–-]\s*(\d+))?\s+tickets?\b/i.exec(vslText(node.querySelector('[id^="section-"]')) || vslText(node));
+        const tickets = /([1-9]\d*)(?:\s*[–-]\s*([1-9]\d*))?\s+tickets?\b/i.exec(vslText(node.querySelector('[id^="section-"]')) || vslText(node));
         const priceText = (node.getAttribute("data-price") || vslText(node.querySelector('[data-testid="listing-price"]')).replace(/Original Price/i, "")).trim();
         const price = vslDollars(priceText);
         const scoreText = vslText(node.querySelector('[data-testid="deal-score-value"]')) || node.getAttribute("data-dealscore");
@@ -258,18 +258,22 @@
         const c = s.controls;
         add("list_listings", ready, false, win && win.next_offset !== null ? { offset: win.next_offset } : { offset: 0 }, ready ? "Reads the loaded rows again; never changes the page." : "The panel has no listings to read yet.");
         const quantityOffered = prompt || !!c.quantity;
-        add("set_ticket_quantity", quantityOffered && s.state !== "error", true, { quantity: s.view.quantity === 2 ? 1 : 2 },
-          !quantityOffered ? "The page shows no quantity control." : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
+        add("set_ticket_quantity", quantityOffered && ready, true, { quantity: s.view.quantity === 2 ? 1 : 2 },
+          !quantityOffered ? "The page shows no quantity control." : !ready ? (s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.") : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
           { quantity: [1, 2, 3, 4, 5, 6, 7, 8] });
         const actionable = ready && !prompt;
         const blocked = prompt ? "Answer the page's 'How many tickets?' prompt first (set_ticket_quantity)." : s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.";
         add("set_listing_sort", actionable && !!c.sort, true, { sort: s.view.sort === "deal_score" ? "lowest_price" : "deal_score" },
           !c.sort ? "The page shows no sort control." : actionable ? "Chooses an entry in the page's sort menu." : blocked, { sort: Object.keys(VSL_SORTS) });
         const zoneNames = s.view.zones.map(z => z.name);
+        const filterInput = c.price ? (s.view.deal_score_min === null ? { deal_score_min: 8 } : { deal_score_min: null })
+          : s.view.zones.length ? { zones: s.view.zones[0].selected ? [] : [s.view.zones[0].name] }
+          : c.perks ? { perks: s.view.perks.includes("super_seller") ? [] : ["super_seller"] }
+          : null;
         add("set_listing_filters", actionable && !!(c.price || c.perks || c.zones.length), true,
-          s.view.deal_score_min === null ? { deal_score_min: 8 } : { deal_score_min: null },
+          filterInput,
           actionable ? "Sets the page's price range, deal score, perks and zones through their own controls, or presses Clear." : blocked,
-          { deal_score_min: [...VSL_DEAL_SCORES, null], perks: Object.keys(VSL_PERKS), zones: zoneNames });
+          { deal_score_min: c.price ? [...VSL_DEAL_SCORES, null] : [], perks: c.perks ? Object.keys(VSL_PERKS) : [], zones: zoneNames });
         const more = s.more_on_page;
         add("show_more_listings", actionable && more, true, {}, more ? "Scrolls the listings panel to its end once so the page loads its next rows." : "The panel has loaded every listing it announces.");
         const row = rows[win ? win.offset : 0] || rows[0];
@@ -430,11 +434,11 @@
       await vslCloseMenu(control, find);
       const after = await vslReadAfter(watch, reflected, { self, limit });
       if (after.snapshot.state === "error") return { ...after.envelope, status: "not_ready", clicked: true, message: "The page switched to " + entry.label + " and requested its listings again, but the panel now shows its error. " + VSL_GATED };
-      if (!after.confirmed) {
-        const why = !reflected() ? "the page's sort setting does not show it after the press" : "the listings panel still shows the same rows in the same order";
-        return { ...after.envelope, status: "unconfirmed", clicked: true, message: "Chose " + entry.label + " but " + why + ". Read the page with list_listings before choosing again." };
+      if (!after.confirmed && !after.unchanged) {
+        return { ...after.envelope, status: "unconfirmed", clicked: true, message: "Chose " + entry.label + " but the page's sort setting does not show it after the press. Read the page with list_listings before choosing again." };
       }
-      return { ...after.envelope, status: "changed", clicked: true, message: "The page now lists by " + entry.label + ". " + after.envelope.message };
+      const warnings = after.unchanged ? [...after.envelope.warnings, "The page's sort updated, and the listings panel shows the same rows in the same order as before."] : after.envelope.warnings;
+      return { ...after.envelope, warnings, status: "changed", clicked: true, message: "The page now lists by " + entry.label + ". " + after.envelope.message };
     }, { arg: input })
   }];
 })()

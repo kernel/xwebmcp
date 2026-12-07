@@ -273,13 +273,16 @@ export function tool(name) {
 }
 // Page tools run as execute.toString() in the page. cdp tools get the runtime's js(), which runs a function in the page with
 // its argument revived from JSON, cdp() for mouse input, and gotoUrl, pageInfo and waitMs.
-export async function invoke(page, name, input = {}) {
+export async function invoke(page, name, input = {}, context = {}) {
   const definition = tool(name);
-  const js = async (fn, { arg }) => vm.runInNewContext(`(${fn.toString()})`, page.globals())(JSON.parse(JSON.stringify(arg ?? null)));
+  const js = async (fn, { arg } = {}) => {
+    if (page.failJsOnce) { page.failJsOnce = false; throw new Error("Execution context was destroyed"); }
+    return vm.runInNewContext(`(${fn.toString()})`, page.globals())(JSON.parse(JSON.stringify(arg ?? null)));
+  };
   const cdp = async (method, params) => { if (method === "Input.dispatchMouseEvent") page.mouseInput++; else throw new Error("unexpected cdp " + method); };
   const runtime = { js, cdp, URL, Date: page.clock.Date, gotoUrl: async url => { page.navigate(url); return {}; }, pageInfo: async () => ({ url: page.location.href, ready_state: "complete" }), waitMs: ms => new Promise(resolve => page.clock.setTimeout(resolve, ms)) };
   const execute = definition.kind === "cdp" ? vm.runInNewContext(`(${definition.execute.toString()})`, runtime) : vm.runInNewContext(`(${definition.execute.toString()})`, page.globals());
-  const out = JSON.parse(JSON.stringify(await execute(input)));
+  const out = JSON.parse(JSON.stringify(await execute(input, context)));
   validate(definition.tool.outputSchema, out);
   return out;
 }

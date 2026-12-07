@@ -292,7 +292,7 @@
           rank: (page - 1) * pageSize + index + 1, production_id: e.id, name: str(e.name, 200) ?? "Untitled event", url: path ? ORIGIN + path : null,
           local_date: date, local_time: dateTbd || timeTbd || !when ? null : when.time,
           weekday: date ? WEEKDAYS[new Date(date + "T00:00:00Z").getUTCDay()] : null, time_zone: when ? when.zone : null,
-          start_utc: dateTbd ? null : instant(e.utcDate), date_tbd: dateTbd, time_tbd: timeTbd, if_necessary: e.ifNecessary === true,
+          start_utc: dateTbd || timeTbd ? null : instant(e.utcDate), date_tbd: dateTbd, time_tbd: timeTbd, if_necessary: e.ifNecessary === true,
           delay_type: typeof e.productionDelayType === "string" && /^[A-Z_]{1,30}$/.test(e.productionDelayType) ? e.productionDelayType : null,
           venue: { id: Number.isInteger(v.id) ? v.id : null, name: str(v.name, 200), city: str(v.city, 100), state: str(v.state, 50), country_code: str(v.countryCode, 3) },
           performers: (Array.isArray(e.performers) ? e.performers : []).slice(0, 10).filter(p => p && typeof p.name === "string" && p.name.trim()).map(p => ({ id: Number.isInteger(p.id) ? p.id : null, name: str(p.name, 200) ?? "Unnamed" })),

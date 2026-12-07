@@ -39,15 +39,17 @@ test("every listings tool is one expression with typed schemas and a matching re
     assert.deepEqual(entry.url_patterns, [...definition.match.url_patterns]);
     assert.equal(definition.tool.inputSchema.additionalProperties, false);
     assert.equal(definition.tool.annotations.readOnlyHint, name === READ);
-    if (name === OPEN) continue;
     assert.equal(definition.tool.annotations.destructiveHint, false);
+    if (name === OPEN) {
+      assert.equal(definition.kind, "cdp");
+      continue;
+    }
     const body = definition.execute.toString();
     assert.equal(/\b(location\.assign|location\.href\s*=|location\.reload|\.submit\(|requestSubmit|history\.)/.test(body), false, name + " must not navigate");
     assert.equal(/\bfetch\(/.test(body), false, name + " reads the page, not the site's API");
     // cdp only where it is needed: open_event_listings navigates and reads the destination; sort and filters are the
     // documented exception, because the page's analytics navigate cross-origin iframes on those changes.
-    if (name === OPEN) assert.equal(definition.kind, "cdp");
-    else if (definition.kind === "cdp") {
+    if (definition.kind === "cdp") {
       assert.ok(["set_listing_sort", "set_listing_filters"].includes(name));
       assert.match(body, /^async \(input\) => js\(async \(input\) =>/);
       assert.match(entry.notes, /CDP exception/);
@@ -298,6 +300,7 @@ test("open_event_listings reports an unknown event, the panel's error and malfor
   const missing = await invoke(unknown, OPEN, { event: "https://www.vividseats.com/no-such-event/production/999", quantity: 2 });
   assert.equal(missing.status, "not_found");
   assert.match(missing.message, /\/404.*search_events/);
+  assert.match(missing.next_steps[0], /list its WebMCP tools again/);
   // A panel that stays in its error after the tool's mouse input and two reloads.
   const stuck = page({ path: "/", error: true });
   const blocked = await invoke(stuck, OPEN, { event: EVENT_URL, quantity: 2 });
@@ -307,10 +310,110 @@ test("open_event_listings reports an unknown event, the panel's error and malfor
   assert.match(blocked.next_steps[0], /list its WebMCP tools again/);
   const p = page({ path: "/" });
   for (const input of [{}, { event: "https://example.com" + EVENT_PATH }, { event: "http://www.vividseats.com" + EVENT_PATH }, { event: "https://www.vividseats.com/example/performer/9001" },
+    { event: "https://www.vividseats.com/example/production/0" },
     { event: EVENT_URL, quantity: 9 }, { event: EVENT_URL, limit: 0 }, { event: EVENT_URL, extra: true }]) {
     assert.equal((await invoke(p, OPEN, input)).status, "invalid_input", JSON.stringify(input));
   }
   assert.equal(p.navigations, undefined);
+});
+
+test("open_event_listings accepts a trailing slash, honors cancellation and survives a transient js() redirect error", async () => {
+  const p = page({ path: "/" });
+  const out = await invoke(p, OPEN, { event: EVENT_URL + "/", quantity: 2, limit: 3 });
+  assert.equal(out.status, "ok");
+  assert.deepEqual(p.navigations, [EVENT_PATH + "?quantity=2"]);
+  assert.equal(out.page.url, EVENT_URL);
+
+  const ac = new AbortController();
+  ac.abort();
+  const idle = page({ path: "/" });
+  const canceled = await invoke(idle, OPEN, { event: EVENT_URL, quantity: 2 }, { signal: ac.signal });
+  assert.equal(canceled.status, "canceled");
+  assert.equal(idle.navigations, undefined);
+  assert.equal(idle.mouseInput, 0);
+
+  const mid = page({ path: "/" });
+  mid.failJsOnce = true;
+  const recovered = await invoke(mid, OPEN, { event: EVENT_URL, quantity: 2, limit: 2 });
+  assert.equal(recovered.status, "ok");
+  assert.equal(recovered.listings.length, 2);
+});
+
+test("set_ticket_quantity and show_more_listings report not_ready when the panel errors after acting", async () => {
+  const p = page({ query: "quantity=2" });
+  const origChange = p.change.bind(p);
+  p.change = () => { p.error = true; origChange(); };
+  const qOut = await invoke(p, "set_ticket_quantity", { quantity: 3 });
+  assert.equal(qOut.status, "not_ready");
+  assert.equal(qOut.clicked, true);
+  assert.equal(qOut.results.state, "error");
+
+  const p2 = page({ query: "quantity=2" });
+  const marker = p2.document.querySelector('[data-testid="intersection-observer-ref"]');
+  marker.on("scrolled", () => p2.later(150, () => { p2.error = true; p2.render(); }));
+  const mOut = await invoke(p2, "show_more_listings");
+  assert.equal(mOut.status, "not_ready");
+  assert.equal(mOut.clicked, true);
+  assert.equal(mOut.results.state, "error");
+});
+
+test("set_listing_filters handles duplicate perks, non-narrowing filters and unavailable menus cleanly", async () => {
+  const p = page({ query: "quantity=2" });
+  const dup = await invoke(p, "set_listing_filters", { perks: ["super_seller", "super_seller"] });
+  assert.equal(dup.status, "changed");
+  assert.deepEqual(dup.applied, ["perks"]);
+  assert.deepEqual(dup.not_applied, []);
+  assert.deepEqual(dup.view.perks, ["super_seller"]);
+
+  // A ceiling above every listing updates the page filter while leaving the rows and count identical.
+  const same = await invoke(p, "set_listing_filters", { max_price: 9999 });
+  assert.equal(same.status, "changed");
+  assert.equal(same.view.max_price, 9999);
+  assert.ok(same.warnings.some(w => /same rows and count/.test(w)));
+
+  // A menu that refuses to open with nothing pressed returns unavailable instead of claiming controls were pressed.
+  p.openMenu = () => {};
+  const t0 = p.clock.Date.now();
+  const closed = await invoke(p, "set_listing_filters", { max_price: 500 });
+  assert.equal(closed.status, "unavailable");
+  assert.equal(closed.clicked, false);
+  assert.ok(p.clock.Date.now() - t0 < 5000, "should not wait 8s when nothing was pressed");
+});
+
+test("show_more_listings offsets by readable rows when earlier rows were skipped", async () => {
+  const p = page({ query: "quantity=2", listings: [listing("bad id!", "Section 417", "6", 100), ...LISTINGS] });
+  const out = await invoke(p, "show_more_listings", { limit: 50 });
+  assert.equal(out.status, "changed");
+  assert.equal(out.results.skipped_rows, 1);
+  assert.equal(out.results.offset, 19);
+  assert.equal(out.listings[0].position, 20);
+  assert.equal(out.listings[0].listing_id, p.visible()[20][0]);
+});
+
+test("available_actions reflects absent controls and loading state, and hidden zones are omitted", async () => {
+  const p = page({ query: "quantity=2" });
+  // Hide all copies of the Floor zone button and remove the Perks and Price buttons.
+  for (const b of p.document.querySelectorAll('[data-testid="group-button-19995"]')) b.hidden = true;
+  p.controls.children = p.controls.children.filter(box => {
+    const id = box.children[0]?.getAttribute("data-testid");
+    return id !== "show-type-filter-button" && id !== "show-price-filter-button";
+  });
+  const out = await invoke(p, READ, { limit: 2 });
+  assert.deepEqual(out.view.zones.map(z => z.name), ["200 Level - Corner", "400 Level"]);
+  const filterAction = out.available_actions.find(a => a.tool === "set_listing_filters");
+  assert.equal(filterAction.enabled, true);
+  assert.deepEqual(filterAction.choices.perks, []);
+  assert.deepEqual(filterAction.choices.deal_score_min, []);
+  assert.deepEqual(filterAction.input, { zones: ["200 Level - Corner"] });
+  validate(tool("set_listing_filters").tool.inputSchema, filterAction.input);
+
+  // While loading, set_ticket_quantity must not be advertised as enabled.
+  const loading = page({ query: "quantity=2" });
+  loading.count.text = "";
+  loading.panel.children = [];
+  const loadOut = await invoke(loading, READ, { limit: 1 });
+  assert.equal(loadOut.results.state, "loading");
+  assert.equal(loadOut.available_actions.find(a => a.tool === "set_ticket_quantity").enabled, false);
 });
 
 test("open_event_listings gets past the panel's bot-protection error the way a person does: mouse input, then a reload", async () => {

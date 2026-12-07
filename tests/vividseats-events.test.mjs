@@ -306,7 +306,7 @@ test("search_events normalizes events, units and price basis", async () => {
   assert.deepEqual([a.category_id, a.subcategory_id, a.delay_type], [2, 14, "NONE"]);
   assert.deepEqual([b.listing_count, b.lowest_all_in_price, b.highest_all_in_price], [0, null, null], "no listings means no price");
   assert.deepEqual([c.date_tbd, c.time_tbd, c.local_date, c.local_time, c.weekday, c.start_utc, c.distance_miles], [true, true, null, null, null, null, null]);
-  assert.deepEqual([d.local_date, d.local_time, d.lowest_all_in_price], ["2099-10-10", null, null], "prices are withheld when the site does not show all-in prices");
+  assert.deepEqual([d.local_date, d.local_time, d.start_utc, d.lowest_all_in_price], ["2099-10-10", null, null, null], "time_tbd masks placeholder start_utc and prices are withheld when showAip is false");
   assert.equal(e.url, null, "only canonical /<slug>/production/<id> paths become URLs");
   assert.equal(e.performers.length, 10);
   assert.match(result.price_basis, /USD/);

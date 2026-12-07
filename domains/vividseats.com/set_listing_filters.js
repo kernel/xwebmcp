@@ -156,10 +156,10 @@
         perks: vslQ('[data-testid="show-type-filter-button"]'),
         sort: vslQ('[data-testid="listing-sort-label"]'),
         clear: vslQ('[data-testid="clear-filters-button"]'),
-        // The page renders each zone button more than once; one per zone, preferring a visible copy.
+        // The page renders each zone button more than once; keep one visible copy per zone.
         zones: [...vslAll('[data-testid^="group-button-"]').reduce((seen, b) => {
           const id = b.getAttribute("data-testid");
-          if (/^group-button-\d+$/.test(id) && (!seen.has(id) || (!vslVisible(seen.get(id)) && vslVisible(b)))) seen.set(id, b);
+          if (/^group-button-\d+$/.test(id) && vslVisible(b) && !seen.has(id)) seen.set(id, b);
           return seen;
         }, new Map()).values()]
       });
@@ -173,7 +173,7 @@
         const link = id => vslText(heading?.querySelector('[data-testid="' + id + '"]')) || null;
         const date = heading?.querySelector('[data-testid="more-info-button"]')?.parentElement;
         return {
-          url: location.origin + location.pathname, production_id: vslProductionId(),
+          url: location.origin + location.pathname.replace(/\/$/, ""), production_id: vslProductionId(),
           event_name: link("production-detail-bar-performer-link"), venue: link("production-detail-bar-venue-link"),
           date_text: date ? [...date.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(" ").replace(/\s+/g, " ").trim() || null : null,
           quantity_prompt: !!vslQuantityPrompt()
@@ -206,7 +206,7 @@
         const id = node.getAttribute("data-listingid");
         const section = vslAll("[data-testid]", node).map(e => [e.getAttribute("data-testid"), vslText(e)]).find(([t, x]) => x && t === x)?.[1] ?? null;
         const rowText = vslText(node.querySelector('[data-testid="row"]')).replace(/^Row\s*/i, "") || node.getAttribute("data-rowid") || null;
-        const tickets = /(\d+)(?:\s*[–-]\s*(\d+))?\s+tickets?\b/i.exec(vslText(node.querySelector('[id^="section-"]')) || vslText(node));
+        const tickets = /([1-9]\d*)(?:\s*[–-]\s*([1-9]\d*))?\s+tickets?\b/i.exec(vslText(node.querySelector('[id^="section-"]')) || vslText(node));
         const priceText = (node.getAttribute("data-price") || vslText(node.querySelector('[data-testid="listing-price"]')).replace(/Original Price/i, "")).trim();
         const price = vslDollars(priceText);
         const scoreText = vslText(node.querySelector('[data-testid="deal-score-value"]')) || node.getAttribute("data-dealscore");
@@ -270,18 +270,22 @@
         const c = s.controls;
         add("list_listings", ready, false, win && win.next_offset !== null ? { offset: win.next_offset } : { offset: 0 }, ready ? "Reads the loaded rows again; never changes the page." : "The panel has no listings to read yet.");
         const quantityOffered = prompt || !!c.quantity;
-        add("set_ticket_quantity", quantityOffered && s.state !== "error", true, { quantity: s.view.quantity === 2 ? 1 : 2 },
-          !quantityOffered ? "The page shows no quantity control." : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
+        add("set_ticket_quantity", quantityOffered && ready, true, { quantity: s.view.quantity === 2 ? 1 : 2 },
+          !quantityOffered ? "The page shows no quantity control." : !ready ? (s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.") : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
           { quantity: [1, 2, 3, 4, 5, 6, 7, 8] });
         const actionable = ready && !prompt;
         const blocked = prompt ? "Answer the page's 'How many tickets?' prompt first (set_ticket_quantity)." : s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.";
         add("set_listing_sort", actionable && !!c.sort, true, { sort: s.view.sort === "deal_score" ? "lowest_price" : "deal_score" },
           !c.sort ? "The page shows no sort control." : actionable ? "Chooses an entry in the page's sort menu." : blocked, { sort: Object.keys(VSL_SORTS) });
         const zoneNames = s.view.zones.map(z => z.name);
+        const filterInput = c.price ? (s.view.deal_score_min === null ? { deal_score_min: 8 } : { deal_score_min: null })
+          : s.view.zones.length ? { zones: s.view.zones[0].selected ? [] : [s.view.zones[0].name] }
+          : c.perks ? { perks: s.view.perks.includes("super_seller") ? [] : ["super_seller"] }
+          : null;
         add("set_listing_filters", actionable && !!(c.price || c.perks || c.zones.length), true,
-          s.view.deal_score_min === null ? { deal_score_min: 8 } : { deal_score_min: null },
+          filterInput,
           actionable ? "Sets the page's price range, deal score, perks and zones through their own controls, or presses Clear." : blocked,
-          { deal_score_min: [...VSL_DEAL_SCORES, null], perks: Object.keys(VSL_PERKS), zones: zoneNames });
+          { deal_score_min: c.price ? [...VSL_DEAL_SCORES, null] : [], perks: c.perks ? Object.keys(VSL_PERKS) : [], zones: zoneNames });
         const more = s.more_on_page;
         add("show_more_listings", actionable && more, true, {}, more ? "Scrolls the listings panel to its end once so the page loads its next rows." : "The panel has loaded every listing it announces.");
         const row = rows[win ? win.offset : 0] || rows[0];
@@ -449,8 +453,9 @@
       }
       if (args.clear && !controls.clear) return done(env, "unchanged", false, "The page shows no Clear button: no filter is set. Nothing was pressed.");
       const wantZones = args.zones ? [...new Set(args.zones)].map(n => zoneIds[n]) : null;
+      const wantPerks = args.perks ? [...new Set(args.perks)] : null;
       const zoneToggles = wantZones ? view.zones.filter(z => z.selected !== wantZones.includes(z.id)) : [];
-      const perkToggles = args.perks ? Object.keys(VSL_PERKS).filter(k => view.perks.includes(k) !== args.perks.includes(k)) : [];
+      const perkToggles = wantPerks ? Object.keys(VSL_PERKS).filter(k => view.perks.includes(k) !== wantPerks.includes(k)) : [];
       const priceSteps = [
         args.min_price !== undefined && view.min_price !== args.min_price ? ["min_price", args.min_price] : null,
         args.max_price !== undefined && view.max_price !== args.max_price ? ["max_price", args.max_price] : null,
@@ -468,7 +473,7 @@
       if (args.clear) {
         controls.clear.click();
         pressed = true;
-        await check("clear", () => !["quantity", "minPrice", "maxPrice", "dealScore", "selectedGroups", ...Object.values(VSL_PERKS).map(x => x.param)].some(k => p().has(k)));
+        await check("clear", () => vslView().quantity === null && !["quantity", "minPrice", "maxPrice", "dealScore", "selectedGroups", ...Object.values(VSL_PERKS).map(x => x.param)].some(k => p().has(k)));
       }
       for (const zone of zoneToggles) {
         const button = vslAll('[data-testid="group-button-' + zone.id + '"]').find(vslVisible);
@@ -515,17 +520,19 @@
             await vslWaitFor(() => (p().get(VSL_PERKS[perk].param) === "true") !== on, 3000);
           }
           await vslCloseMenu(controls.perks, find);
-          (sameSet(Object.keys(VSL_PERKS).filter(k => p().get(VSL_PERKS[k].param) === "true"), args.perks) ? applied : notApplied).push("perks");
+          (sameSet(Object.keys(VSL_PERKS).filter(k => p().get(VSL_PERKS[k].param) === "true"), wantPerks) ? applied : notApplied).push("perks");
         }
       }
-      const reflected = () => notApplied.length === 0;
-      const after = await vslReadAfter(watch, reflected, { self, limit });
-      if (after.snapshot.state === "error") return done(after.envelope, "not_ready", pressed, "The listings panel shows its error after the change. " + VSL_GATED, applied, notApplied);
-      if (!after.confirmed) {
-        const why = notApplied.length ? "the page does not show " + notApplied.join(", ") + " as requested" : "the listings panel still shows the same rows and count as before";
-        return done(after.envelope, "unconfirmed", pressed, "Pressed the page's controls but " + why + ". Read the page with list_listings before pressing again.", applied, notApplied);
+      if (notApplied.length) {
+        const after = await vslRead({ self, limit, settle_ms: pressed ? 8000 : 0 });
+        if (after.snapshot.state === "error") return done(after.envelope, "not_ready", pressed, "The listings panel shows its error after the change. " + VSL_GATED, applied, notApplied);
+        if (!pressed) return done(after.envelope, "unavailable", false, "The page did not open or expose the control for " + notApplied.join(", ") + ". Nothing was pressed.", applied, notApplied);
+        return done(after.envelope, "unconfirmed", true, "Pressed the page's controls but the page does not show " + notApplied.join(", ") + " as requested. Read the page with list_listings before pressing again.", applied, notApplied);
       }
-      return done(after.envelope, "changed", pressed, "The page now shows " + applied.join(", ") + " as requested. " + after.envelope.message, applied, notApplied);
+      const after = await vslReadAfter(watch, () => true, { self, limit });
+      if (after.snapshot.state === "error") return done(after.envelope, "not_ready", pressed, "The listings panel shows its error after the change. " + VSL_GATED, applied, notApplied);
+      const warnings = after.unchanged ? [...after.envelope.warnings, "The page's filters updated, and the listings panel shows the same rows and count as before."] : after.envelope.warnings;
+      return done({ ...after.envelope, warnings }, "changed", pressed, "The page now shows " + applied.join(", ") + " as requested. " + after.envelope.message, applied, notApplied);
     }, { arg: input })
   }];
 })()
