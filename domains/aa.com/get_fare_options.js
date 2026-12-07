@@ -131,7 +131,7 @@
   },
   "execute": async (input, context) => {
     // @xwebmcp-inline lib/aa-results-state.js
-    const aaResultsState = (visible) => {
+    const aaResultsState = (visible, countPattern) => {
       const loading = (root) => {
         const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
         for (const marker of markers) {
@@ -142,8 +142,18 @@
         return [...root.querySelectorAll("*")].some(e => e.shadowRoot && loading(e.shadowRoot));
       };
       if (document.readyState !== "complete" || loading(document)) return { loading: true };
-      const count = [...document.querySelectorAll(".result-count")].find(visible);
-      return { loading: false, count };
+      const counts = [...document.querySelectorAll(".result-count")].filter(visible).map(e => {
+        const match = e.textContent.trim().match(countPattern);
+        return match ? Number(match[1].replaceAll(",", "")) : null;
+      });
+      const total = counts[0] ?? null;
+      if (counts.some(n => n !== total)) return { loading: true };
+      if (total === 0) {
+        const offered = 'button.btn-flight:not([disabled]):not([aria-disabled="true"]) .per-pax-amount';
+        const prices = document.querySelectorAll(`.flight-row ${offered}, .slice-details ${offered}`);
+        if ([...prices].some(e => visible(e) && e.textContent.trim())) return { loading: true };
+      }
+      return { loading: false, total };
     };
     // @xwebmcp-end
     // @xwebmcp-inline lib/aa-choose-flights.js
@@ -176,11 +186,10 @@
     };
     const aaVisible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
     const aaReadOptions = () => {
-      const state = aaResultsState(aaVisible);
+      const state = aaResultsState(aaVisible, /^([\d,]+)\s+results?$/i);
       if (state.loading) return { failure: aaFail("loading", "American is updating the results. Wait for the page to finish loading before reading fares.") };
-      const count = aaText(state.count).match(/^([\d,]+)\s+results?$/i);
-      if (!count) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
-      if (Number(count[1].replaceAll(",", "")) === 0) return { failure: aaFail("no_results", "The site explicitly reports zero flight results.") };
+      if (state.total === null) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
+      if (state.total === 0) return { failure: aaFail("no_results", "The site explicitly reports zero flight results.") };
       const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')].filter(aaVisible);
       if (dates.length !== 1) return { failure: aaFail("site_changed", "Exactly one selected departure date is required for an unambiguous preview.") };
       const departure_date = dates[0].id.slice(9);
@@ -196,7 +205,7 @@
           remaining_rows = rows.length - row_index;
           break;
         }
-        const displayed = (button, selector) => aaText([...button.querySelectorAll(selector)].find(aaVisible));
+        const displayed = (root, selector) => aaText([...root.querySelectorAll(selector)].find(aaVisible));
         const buttons = [...row.querySelectorAll("button.btn-flight").entries()]
           .filter(([, b]) => aaVisible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true")
           .map(([fare_index, button]) => ({ fare_index, button, raw: displayed(button, ".per-pax-amount") }))
@@ -207,7 +216,7 @@
         const origin = get(".origin .city-code"), destination = get(".destination .city-code");
         const flight_numbers = [...row.querySelectorAll(".flight-number")].map(aaText);
         const time = (selector) => {
-          const raw = get(selector), m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
+          const raw = displayed(row, selector), m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
           if (!m || +m[1] < 1 || +m[1] > 12) throw Error("Missing flight time");
           const offset = Number(raw.match(/[+-]\d+/)?.[0] ?? 0);
           if (!Number.isInteger(offset) || offset < -1 || offset > 3) throw Error("Invalid day offset");

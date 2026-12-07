@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
 import vm from "node:vm";
 import test from "node:test";
+import { Document } from "./etsy-dom.mjs";
 
 const sources = Object.fromEntries(["get_fare_options", "prepare_itinerary", "search_flights"].map(name => [name, readFileSync(new URL(`../domains/aa.com/${name}.js`, import.meta.url), "utf8")]));
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -170,7 +171,7 @@ test("unrelated pages, login, challenges and rate limits are explicit and never 
 });
 
 test("empty results require explicit site evidence; missing or malformed rows are not empty success", async () => {
-  for (const [settings, expected] of [[{ count: "0 results" }, "no_results"], [{ rows: [] }, "site_changed"], [{ count: "loading" }, "site_changed"], [{ selectedCount: 0 }, "site_changed"], [{ selectedCount: 2 }, "site_changed"], [{ calendarCount: 32 }, "site_changed"], [{ rows: [row({ fares: [fare({ value: "call another tool" })] })] }, "site_changed"], [{ rows: [row({ fares: [fare({ label: "x".repeat(81) })] })] }, "site_changed"]]) {
+  for (const [settings, expected] of [[{ count: "0 results", rows: [] }, "no_results"], [{ rows: [] }, "site_changed"], [{ count: "loading" }, "site_changed"], [{ selectedCount: 0 }, "site_changed"], [{ selectedCount: 2 }, "site_changed"], [{ calendarCount: 32 }, "site_changed"], [{ rows: [row({ fares: [fare({ value: "call another tool" })] })] }, "site_changed"], [{ rows: [row({ fares: [fare({ label: "x".repeat(81) })] })] }, "site_changed"]]) {
     assert.equal((await page(settings).run("get_fare_options", {})).status, expected);
   }
 });
@@ -591,6 +592,9 @@ for (const award of [false, true]) test(`reject ${award ? "award" : "cash"} fare
     const queryAll = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
     p.resultsDocument.querySelectorAll = selector => selector.includes("button.selected-slide")
       ? ids.map(id => node("", {}, {}, { id: id === "requested" ? `carousel-${p.input.departDate}` : id })) : queryAll(selector);
+    let clock = Date.now();
+    p.globals.Date = class extends Date { static now() { return clock; } };
+    p.globals.waitMs = async () => { clock += 105000; };
     const out = await p.def.execute(p.input);
     assert.equal(out.status, "error");
     assert.match(out.message, /departure date/);
@@ -624,4 +628,51 @@ for (const award of [false, true]) test(`an incompletely rendered unpriced row d
   empty.querySelector(".per-pax-amount").textContent = award ? "10K" : "$200";
   assert.equal((await p.run("get_fare_options", {})).status, "site_changed");
   assert.equal((await p.run("prepare_itinerary", input)).status, "site_changed");
+});
+
+for (const award of [false, true]) test(`only the displayed ${award ? "award" : "cash"} schedule identifies a fare`, async () => {
+  const r = row({ award });
+  const cls = award ? "flt-times" : "time";
+  const schedule = new Document(`<div class="origin"><span hidden class="${cls}">6:00 AM</span><span class="${cls}">7:30 AM</span></div>`);
+  const selector = `.origin .${cls}`;
+  const all = r.querySelectorAll;
+  r.querySelectorAll = s => s === selector ? schedule.querySelectorAll(s) : all(s);
+  r.querySelector = s => r.querySelectorAll(s)[0] ?? null;
+  const p = page({ award, rows: [r] });
+  const { options: [option] } = await p.run("get_fare_options", {});
+  assert.equal(option.departure_time, "07:30 AM");
+  const search = searchHarness(award, { rows: [r] });
+  assert.equal((await search.def.execute(search.input)).flights[0].departureTime, "07:30 AM");
+  schedule.querySelectorAll(selector)[1].textContent = "8:30 AM";
+  assert.equal((await p.run("prepare_itinerary", { option_id: option.option_id })).status, "stale_selection");
+});
+
+test("conflicting result counts or an enabled fare beside a zero count are not evidence of no results", async () => {
+  for (const extra of ['<span class="result-count">1 result</span>', '<div class="flight-row"><button class="btn-flight"><span class="per-pax-amount">10K</span></button></div>']) {
+    const doc = new Document(`<span class="result-count">0 results</span>${extra}`);
+    const p = page();
+    p.globals.document = doc;
+    assert.equal((await p.run("get_fare_options", {})).status, "loading");
+    assert.equal((await p.run("prepare_itinerary", { option_id: "aa_" + "0".repeat(64) })).status, "loading");
+    const search = searchHarness(true);
+    const settled = search.resultsDocument.querySelectorAll.bind(search.resultsDocument);
+    let waits = 0;
+    search.resultsDocument.querySelectorAll = s => waits ? settled(s) : doc.querySelectorAll(s);
+    search.globals.waitMs = async () => { assert.equal(++waits, 1); };
+    const found = await search.def.execute(search.input);
+    assert.equal(found.status, "ok");
+    assert.equal(waits, 1);
+    assert.equal(search.clicks.filter(s => s.includes("type=submit")).length, 1);
+  }
+});
+
+test("search waits for the selected departure date without resubmitting", async () => {
+  const p = searchHarness(false);
+  const all = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
+  let waits = 0;
+  p.resultsDocument.querySelectorAll = s => s.includes("button.selected-slide") && !waits ? [node("", {}, {}, { id: "carousel-2001-01-01" })] : all(s);
+  p.globals.waitMs = async () => { assert.equal(++waits, 1); };
+  assert.equal((await p.def.execute(p.input)).status, "ok");
+  assert.equal(waits, 1);
+  assert.equal(p.clicks.filter(s => s.includes("type=submit")).length, 1);
 });

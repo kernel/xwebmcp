@@ -274,7 +274,7 @@
           if (location.origin !== "https://www.aa.com" || location.pathname !== "/booking/choose-flights/1")
             return { kind: searchFailed() ? "error" : "waiting" };
           // @xwebmcp-inline lib/aa-results-state.js
-          const aaResultsState = (visible) => {
+          const aaResultsState = (visible, countPattern) => {
             const loading = (root) => {
               const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
               for (const marker of markers) {
@@ -285,14 +285,23 @@
               return [...root.querySelectorAll("*")].some(e => e.shadowRoot && loading(e.shadowRoot));
             };
             if (document.readyState !== "complete" || loading(document)) return { loading: true };
-            const count = [...document.querySelectorAll(".result-count")].find(visible);
-            return { loading: false, count };
+            const counts = [...document.querySelectorAll(".result-count")].filter(visible).map(e => {
+              const match = e.textContent.trim().match(countPattern);
+              return match ? Number(match[1].replaceAll(",", "")) : null;
+            });
+            const total = counts[0] ?? null;
+            if (counts.some(n => n !== total)) return { loading: true };
+            if (total === 0) {
+              const offered = 'button.btn-flight:not([disabled]):not([aria-disabled="true"]) .per-pax-amount';
+              const prices = document.querySelectorAll(`.flight-row ${offered}, .slice-details ${offered}`);
+              if ([...prices].some(e => visible(e) && e.textContent.trim())) return { loading: true };
+            }
+            return { loading: false, total };
           };
           // @xwebmcp-end
-          const state = aaResultsState(visible);
+          const state = aaResultsState(visible, /([\d,]+)\s+results?/i);
           if (state.loading) return { kind: "waiting" };
-          const count = state.count?.textContent?.match(/([\d,]+)\s+results?/i);
-          const total = count ? Number(count[1].replaceAll(",", "")) : null;
+          const { total } = state;
           const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')].filter(visible);
           const dateMatches = dates.length === 1 && dates[0].id === `carousel-${expected.departDate}`;
           if (dates.length && !dateMatches) return { kind: "unconfirmed_date" };
@@ -338,7 +347,7 @@
             );
             const transportTypes = expected.pay_with === "miles" && !modes.length ? numbers.map(() => "unknown") : modes;
             const time = (sel) => {
-              const raw = get(sel),
+              const raw = text([...row.querySelectorAll(sel)].find(visible)),
                 m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
               if (!m) throw Error(`Row ${index + 1}: missing time`);
               return {
@@ -602,9 +611,11 @@
         await click("input[type=submit][value=Search]", {
           timeoutSec: seconds(10),
         });
+        let lastKind;
         while (Date.now() < deadline) {
           if (context?.signal?.aborted) return output("error", "Search observation cancelled; no flight was selected or reserved. Do not retry automatically.");
           const s = await state(true);
+          lastKind = s.kind;
           if (s.kind === "blocked")
             return output(
               "blocked",
@@ -642,8 +653,6 @@
               s.url,
             );
           }
-          if (s.kind === "unconfirmed_date")
-            return output("error", "Could not confirm the requested departure date on the results page; no fares were returned.");
           if (s.kind === "error")
             return output(
               "error",
@@ -651,6 +660,8 @@
             );
           await waitMs(seconds(0.5) * 1000);
         }
+        if (lastKind === "unconfirmed_date")
+          return output("error", "Could not confirm the requested departure date on the results page; no fares were returned.");
         return output(
           "timeout",
           "Flight results did not become ready within 105 seconds; this is not a no-flights result.",
