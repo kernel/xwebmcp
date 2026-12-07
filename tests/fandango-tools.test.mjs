@@ -141,7 +141,7 @@ function harness(name, o = {}) {
       assert.deepEqual(Object.keys(init ?? {}).sort(), ["headers", "signal"], "requests are plain GETs without a body, method or credentials override");
       if (o.throws) throw o.throws;
       const r = route(path);
-      return { status: r.status, text: async () => (r.body === undefined ? "<html>not json</html>" : JSON.stringify(r.body)) };
+      return { status: r.status, text: r.text ?? (async () => (r.body === undefined ? "<html>not json</html>" : JSON.stringify(r.body))) };
     }
   });
   const [definition] = runInNewContext(`(${sources[name]})`, {});
@@ -455,11 +455,12 @@ test("search_theaters sends hyphens as spaces, keeps periods, and maps the site'
 test("showtime statuses map every site word seen live and pass unknown words through", async () => {
   const words = [["available", "available"], ["soldout", "sold_out"], ["pastshowtime", "past"], ["disabled", "unavailable"], ["restricted", "restricted"], ["somethingnew", "unknown"]];
   const times = words.map(([type], i) => showtime({ id: 910000 + i, type, date: `${i + 1}:00p`, ticketingDate: `2026-10-02+${String(i + 13).padStart(2, "0")}:00` }));
+  times.push(showtime({ type: "available", isSoldOut: true }));
   const expired = showtime({ id: 910100, type: "available", expired: true, date: "8:00p", ticketingDate: "2026-10-02+20:00" });
   const soldExpired = showtime({ id: 910101, type: "soldout", expired: true, date: "9:00p", ticketingDate: "2026-10-02+21:00" });
   const theaterDay = THEATER_DAY(); theaterDay.viewModel.movies = [movie(100001, "Status Movie", [["Standard", group([...times, expired, soldExpired])]])];
   let r = await harness("get_theater_showtimes", { route: path => (path.startsWith("/napi/theaterMovieShowtimes/") ? { status: 200, body: theaterDay } : null) }).run({ theater_id: "AAAAA" });
-  const expected = [...words.map(([type, status]) => [status, type]), ["past", "available"], ["sold_out", "soldout"]];
+  const expected = [...words.map(([type, status]) => [status, type]), ["sold_out", "available"], ["past", "available"], ["sold_out", "soldout"]];
   assert.deepEqual(r.movies[0].screenings[0].showtimes.map(t => [t.status, t.site_status]), expected);
   const grouped = GROUPINGS(); grouped.theaterShowtimes.theaters = [groupingTheater("CCCCC", "Status Cinema", { variants: [{ filmFormatHeader: "Standard", amenityGroups: [group([...times, expired, soldExpired])] }] })];
   r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/theaterShowtimeGroupings/") ? { status: 200, body: grouped } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
@@ -562,7 +563,7 @@ const VALID = {
   search: { query: "example", types: ["movies", "people"] },
   search_theaters: { zip: "60601", limit: 30 },
   get_movie_showtimes: { movie_id: "243819", zip: "60601", date: "2026-10-02", limit: 40 },
-  get_theater_showtimes: { theater_id: "AAODQ", date: "2026-10-02", limit: 60 }
+  get_theater_showtimes: { theater_id: "AAAAA", date: "2026-10-02", limit: 60 }
 };
 const INVALID = {
   search: [{}, { query: "a" }, { query: " " }, { query: "x".repeat(101) }, { query: 5 }, { query: "ok", types: [] }, { query: "ok", types: ["movies", "movies"] }, { query: "ok", types: ["shows"] }, { query: "ok", extra: 1 }, null, "ok"],
@@ -625,4 +626,82 @@ test("get_movie_showtimes surfaces challenge and rate_limited from movieCalendar
     const r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/movieCalendar/") ? { status, body: {} } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
     assert.deepEqual([r.status, r.error_kind], ["error", kind]);
   }
+});
+
+test("theater showtimes reject a mismatched venue ID or venue URL", async () => {
+  for (const details of [{ id: "BBBBB" }, { theaterPageUrl: "/other-bbbbb/theater-page" }]) {
+    const day = THEATER_DAY();
+    Object.assign(day.viewModel.theater.details, details);
+    const h = harness("get_theater_showtimes", { route: path => path.includes("theaterMovieShowtimes") && { status: 200, body: day } });
+    assert.equal((await h.run(VALID.get_theater_showtimes)).error_kind, "site_error");
+  }
+});
+
+for (const name of ["get_movie_showtimes", "get_theater_showtimes"]) {
+  test(`${name}: a disconnected optional calendar preserves the screenings`, async () => {
+    const h = harness(name, { route: path => {
+      if (path.includes("Calendar")) throw new TypeError("connection reset");
+    } });
+    const result = await h.run(VALID[name]);
+    assert.equal(result.status, "ok");
+    assert.equal(result.available_dates, null);
+  });
+
+  test(`${name}: a date beyond the output cap still counts when checking a day mismatch`, async () => {
+    const dates = Array.from({ length: 121 }, (_, i) => new Date(Date.UTC(2026, 9, 2 + i)).toISOString().slice(0, 10));
+    const route = path => {
+      if (path.includes("movieCalendar")) return { status: 200, body: { ...MOVIE_CALENDAR, movieCalendar: { ...MOVIE_CALENDAR.movieCalendar, showtimeDates: dates } } };
+      if (path.includes("theaterCalendar")) return { status: 200, body: { ...THEATER_CALENDAR, showtimeDates: dates } };
+    };
+    const result = await harness(name, { route }).run({ ...VALID[name], date: dates.at(-1) });
+    assert.equal(result.error_kind, "site_error");
+  });
+}
+
+for (const name of NAMES) {
+  test(`${name}: canceling during the response body read returns canceled`, async () => {
+    const controller = new AbortController();
+    const route = path => {
+      if (name.startsWith("get_") && !path.includes("Calendar")) return;
+      return { status: 200, text: async () => {
+        controller.abort();
+        throw controller.signal.reason;
+      } };
+    };
+    const result = await harness(name, { route }).run(VALID[name], { signal: controller.signal });
+    assert.equal(result.error_kind, "canceled");
+  });
+}
+
+test("a missing display time uses the ticketing time, and an unreadable screening is an error", async () => {
+  const row = showtime({ date: null });
+  const day = THEATER_DAY();
+  const grouped = GROUPINGS();
+  day.viewModel.movies[0].variants[0].amenityGroups[0].showtimes = [row];
+  grouped.theaterShowtimes.theaters[0].variants[0].amenityGroups[0].showtimes = [row];
+  const route = path => {
+    if (path.includes("theaterMovieShowtimes")) return { status: 200, body: day };
+    if (path.includes("theaterShowtimeGroupings")) return { status: 200, body: grouped };
+  };
+  for (const [name, key] of [["get_theater_showtimes", "movies"], ["get_movie_showtimes", "theaters"]]) {
+    const result = await harness(name, { route }).run(VALID[name]);
+    const screening = result[key][0].screenings[0].showtimes[0];
+    assert.deepEqual([screening.showtime_id, screening.local_time, screening.time_text], [row.id, "19:00", "19:00"]);
+  }
+  delete row.ticketingDate;
+  for (const name of ["get_theater_showtimes", "get_movie_showtimes"]) {
+    assert.equal((await harness(name, { route }).run(VALID[name])).error_kind, "site_error");
+  }
+});
+
+test("theater movie pagination reaches the last movie beyond the maximum page size", async () => {
+  const day = THEATER_DAY();
+  const firstMovie = day.viewModel.movies[0];
+  day.viewModel.movies = Array.from({ length: 61 }, (_, i) => ({ ...firstMovie, id: 100100 + i }));
+  const h = harness("get_theater_showtimes", { route: path => path.includes("theaterMovieShowtimes") && { status: 200, body: day } });
+  const first = await h.run(VALID.get_theater_showtimes);
+  assert.deepEqual([first.total_movies, first.movies.length, first.offset, first.next_offset], [61, 60, 0, 60]);
+  const last = await h.run({ ...VALID.get_theater_showtimes, offset: first.next_offset });
+  assert.deepEqual([last.movies.map(m => m.movie_id), last.next_offset, last.truncated], [["100160"], null, true]);
+  assert.equal((await h.run({ ...VALID.get_theater_showtimes, offset: 61 })).error_kind, "invalid_input");
 });

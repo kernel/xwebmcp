@@ -63,7 +63,7 @@
                             properties: {
                               local_date: { type: ["string", "null"], description: "YYYY-MM-DD at the theater." },
                               local_time: { type: ["string", "null"], description: "HH:MM 24-hour at the theater." },
-                              time_text: { type: "string", description: "The time as the site prints it, for example 7:00p." },
+                              time_text: { type: "string", description: "The site's display time, or its 24-hour local time when the display label is missing." },
                               status: { enum: ["available", "sold_out", "past", "unavailable", "restricted", "unknown"], description: "unavailable is a showtime the site lists but marks disabled and restricted one it marks restricted; the site gives no reason for either, so do not read restricted as available or unavailable. unknown is any other site word (see site_status)." },
                               site_status: { type: ["string", "null"], description: "The site's own status word." },
                               showtime_id: { type: ["integer", "null"], description: "Fandango's showtime id; null when the site omits it, which it does for some theaters." }
@@ -76,7 +76,7 @@
                 }
               }
             },
-            available_dates: { type: ["array", "null"], items: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, description: "Dates with showtimes for this movie near the ZIP, or null when the site's calendar could not be read." }
+            available_dates: { type: ["array", "null"], items: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, description: "Up to 120 dates with showtimes for this movie near the ZIP, or null when the site's calendar could not be read." }
           }
         },
         {
@@ -87,7 +87,7 @@
             zip: { type: "string", pattern: "^\\d{5}$" },
             date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
             observed_at: { type: "string" },
-            available_dates: { type: "array", items: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, description: "Dates that do have showtimes for this movie near the ZIP." },
+            available_dates: { type: "array", items: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, description: "Up to 120 dates that have showtimes for this movie near the ZIP." },
             message: { type: "string" }
           }
         },
@@ -116,15 +116,28 @@
     const zip = input.zip;
     const observedAt = new Date().toISOString();
 
+    // @xwebmcp-inline lib/fandango-showtimes.js
     const api = async path => {
       const res = await fetch(path, { headers: { accept: "application/json" }, signal: context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) });
+      if (res.status === 403 || res.status === 429) return { status: res.status, body: null };
+      const raw = await res.text();
       let body = null;
-      try { body = JSON.parse(await res.text()); } catch {}
+      try { body = JSON.parse(raw); } catch {}
       return { status: res.status, body: body && typeof body === "object" ? body : null };
     };
+
+    const optionalCalendar = async path => {
+      try {
+        return await api(path);
+      } catch (error) {
+        if (context.signal?.aborted) throw error;
+        return null;
+      }
+    };
+
     const blocked = response => {
-      if (response.status === 429) return fail("rate_limited", "Fandango returned HTTP 429; wait a few minutes before trying again.");
-      if (response.status === 403) return fail("challenge", "Fandango refused the request (HTTP 403), which usually means bot protection; wait or use another browser session.");
+      if (response?.status === 429) return fail("rate_limited", "Fandango returned HTTP 429; wait a few minutes before trying again.");
+      if (response?.status === 403) return fail("challenge", "Fandango refused the request (HTTP 403), which usually means bot protection; wait or use another browser session.");
       return null;
     };
     const text = v => typeof v === "string" && v.trim() ? v.trim() : null;
@@ -132,16 +145,42 @@
       if (typeof link !== "string" || !link.startsWith("/") || link.startsWith("//")) return null;
       try { const u = new URL(link, ORIGIN); return u.origin === ORIGIN && suffix.test(u.pathname) ? u.pathname : null; } catch { return null; }
     };
+
+    const statuses = { available: "available", pastshowtime: "past", disabled: "unavailable", restricted: "restricted" };
+    const readShowtime = s => {
+      const match = /^(\d{4}-\d{2}-\d{2})\+((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(s?.ticketingDate ?? "");
+      const when = match && isDate(match[1]) ? match : null;
+      const timeText = text(s?.date) ?? when?.[2];
+      if (!timeText) throw new Error("Fandango returned a screening without a readable time.");
+      let status = Object.hasOwn(statuses, s.type) ? statuses[s.type] : "unknown";
+      if (s.expired === true) status = "past";
+      if (s.isSoldOut === true || s.type === "soldout") status = "sold_out";
+      return { local_date: when?.[1] ?? null, local_time: when?.[2] ?? null, time_text: timeText, status, site_status: text(s.type), showtime_id: Number.isInteger(s.id) ? s.id : null };
+    };
+    const readScreenings = variants => (Array.isArray(variants) ? variants : []).flatMap(v =>
+      (Array.isArray(v?.amenityGroups) ? v.amenityGroups : []).flatMap(group => {
+        if (!Array.isArray(group?.showtimes) || !group.showtimes.length) return [];
+        return [{
+          format: text(v.filmFormatHeader),
+          amenities: Array.isArray(group.amenities) ? group.amenities.map(a => text(a?.name)).filter(Boolean).slice(0, 20) : [],
+          reserved_seating: group.hasReservedSeating === true,
+          showtimes: group.showtimes.map(readShowtime)
+        }];
+      })
+    );
+    // @xwebmcp-end
     // The site's calendar for this movie near the ZIP. The title segment of its path is not used by the site (a
     // placeholder returns the same dates), so it is fixed here; an unknown movie or ZIP comes back as hasCalendar false.
     const readCalendar = async () => {
-      const res = await api("/napi/movieCalendar/movie-" + movieId + "?postalCode=" + zip + "&zip=" + zip);
+      const read = input.date ? optionalCalendar : api;
+      const res = await read("/napi/movieCalendar/movie-" + movieId + "?postalCode=" + zip + "&zip=" + zip);
+      if (!res) return { error: fail("site_error", "Fandango's showtime calendar could not be read.") };
       const stop = blocked(res);
       if (stop) return { error: stop };
       if (res.status >= 400 || !res.body) return { error: fail("site_error", "Fandango's showtime calendar returned HTTP " + res.status + (res.body ? " with an unexpected response shape." : " with a non-JSON body.")) };
       if (typeof res.body.hasCalendar !== "boolean") return { error: fail("site_error", "Fandango's showtime calendar had an unexpected shape; the site may have changed.") };
       const cal = res.body.movieCalendar;
-      const dates = res.body.hasCalendar === true && Array.isArray(cal?.showtimeDates) ? cal.showtimeDates.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 120) : null;
+      const dates = res.body.hasCalendar === true && Array.isArray(cal?.showtimeDates) ? cal.showtimeDates.filter(isDate) : null;
       const selected = dates && /^\d{4}-\d{2}-\d{2}$/.test(cal.selectedDate ?? "") ? cal.selectedDate : null;
       return { dates, selected };
     };
@@ -166,37 +205,27 @@
       const stop = blocked(res) || (calendar.error && ["challenge", "rate_limited"].includes(calendar.error.error_kind) ? calendar.error : null);
       if (stop) return stop;
       if (res.status >= 400 || !res.body) return fail("site_error", "Fandango's showtimes returned HTTP " + res.status + (res.body ? " with an unexpected response shape." : " with a non-JSON body."));
+      const dates = calendar.dates?.slice(0, 120) ?? null;
       const list = res.body.theaterShowtimes?.theaters;
       // hasShowtimes false covers an empty day (empty theaters list) and an unknown movie or ZIP (no list at all);
       // the calendar tells them apart.
       if (res.body.hasShowtimes === false) {
         if (calendar.error) return calendar.error;
         if (!calendar.dates) return notFound();
-        return { status: "no_showtimes", movie_id: movieId, zip, date, observed_at: observedAt, available_dates: calendar.dates, message: "Fandango lists no showtimes for movie_id " + movieId + " near ZIP " + zip + " on " + date + (calendar.dates.length ? ". Dates with showtimes are in available_dates." : ".") };
+        return { status: "no_showtimes", movie_id: movieId, zip, date, observed_at: observedAt, available_dates: dates, message: "Fandango lists no showtimes for movie_id " + movieId + " near ZIP " + zip + " on " + date + (calendar.dates.length ? ". Dates with showtimes are in available_dates." : ".") };
       }
       if (!Array.isArray(list) || !list.length) return fail("site_error", "Fandango's showtimes response had no theater list; the site may have changed.");
-      const dates = calendar.error ? null : calendar.dates;
       // For a date far enough in the past the site answers with its current day instead of the requested one.
       if (res.body.theaterShowtimes.date !== date) {
-        if (dates && !dates.includes(date)) return { status: "no_showtimes", movie_id: movieId, zip, date, observed_at: observedAt, available_dates: dates, message: "Fandango has no showtimes for movie_id " + movieId + " near ZIP " + zip + " on " + date + " (it answered with " + res.body.theaterShowtimes.date + " instead, which it does for dates it does not list). Dates with showtimes are in available_dates." };
+        if (calendar.dates && !calendar.dates.includes(date)) return { status: "no_showtimes", movie_id: movieId, zip, date, observed_at: observedAt, available_dates: dates, message: "Fandango has no showtimes for movie_id " + movieId + " near ZIP " + zip + " on " + date + " (it answered with " + res.body.theaterShowtimes.date + " instead, which it does for dates it does not list). Dates with showtimes are in available_dates." };
         return fail("site_error", "Fandango returned showtimes for " + res.body.theaterShowtimes.date + " instead of the requested " + date + ".");
       }
 
-      const STATUS = { available: "available", soldout: "sold_out", pastshowtime: "past", disabled: "unavailable", restricted: "restricted" };
       const theaters = list.flatMap(t => {
         const id = typeof t?.id === "string" && /^[A-Za-z0-9]{3,12}$/.test(t.id) ? t.id.toUpperCase() : null;
         const path = pathOf(t?.theaterPageUrl, /\/theater-page\/?$/);
         if (!id || !path || !text(t.name)) return [];
-        const screenings = (Array.isArray(t.variants) ? t.variants : []).flatMap(v => (Array.isArray(v?.amenityGroups) ? v.amenityGroups : []).flatMap(group => {
-          const showtimes = (Array.isArray(group?.showtimes) ? group.showtimes : []).flatMap(s => {
-            if (typeof s?.date !== "string") return [];
-            const when = /^(\d{4}-\d{2}-\d{2})\+(\d{2}:\d{2})$/.exec(s.ticketingDate ?? "");
-            const status = s.expired === true && s.type !== "soldout" ? "past" : STATUS[s.type] ?? "unknown";
-            return [{ local_date: when ? when[1] : null, local_time: when ? when[2] : null, time_text: s.date, status, site_status: text(s.type), showtime_id: Number.isInteger(s.id) ? s.id : null }];
-          });
-          if (!showtimes.length) return [];
-          return [{ format: text(v.filmFormatHeader), amenities: Array.isArray(group.amenities) ? group.amenities.map(a => text(a?.name)).filter(Boolean).slice(0, 20) : [], reserved_seating: group.hasReservedSeating === true, showtimes }];
-        }));
+        const screenings = readScreenings(t.variants);
         if (!screenings.length) return [];
         return [{
           theater_id: id, name: text(t.name), url: ORIGIN + path,

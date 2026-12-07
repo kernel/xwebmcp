@@ -190,3 +190,14 @@ test("occupied seats with empty areaCode, null sellIndividuallyWithinSeatBlock a
     assert.equal((await harness("prepare_ticket_plan", { map: bad }).run(proposal)).error_kind, "site_changed");
   }
 });
+
+test("a longer format heading cannot match a prefix supplied as the exact screening format", async () => {
+  const format = "A".repeat(100);
+  const screeningDay = day();
+  screeningDay.viewModel.movies[0].variants[0].filmFormatHeader = format + "B";
+  for (const name of ["get_ticket_offers", "prepare_ticket_plan"]) {
+    const h = harness(name, { day: screeningDay });
+    assert.equal((await h.run({ ...inputFor(name), format })).error_kind, "showtime_unavailable");
+    assert.equal(h.calls.length, 1, "a nonmatching screening must stop before the seat map");
+  }
+});

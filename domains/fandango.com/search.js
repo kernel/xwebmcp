@@ -87,8 +87,9 @@
       const res = await fetch("/napi/home/autocompleteDesktopSearch?search=" + encodeURIComponent(query), { headers: { accept: "application/json" }, signal: context.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) });
       if (res.status === 429) return fail("rate_limited", "Fandango returned HTTP 429; wait a few minutes before searching again.");
       if (res.status === 403) return fail("challenge", "Fandango refused the request (HTTP 403), which usually means bot protection; wait or use another browser session.");
+      const raw = await res.text();
       let body = null;
-      try { body = JSON.parse(await res.text()); } catch {}
+      try { body = JSON.parse(raw); } catch {}
       if (res.status >= 400 || !body || typeof body !== "object" || !body.resultsByType || typeof body.resultsByType !== "object") return fail("site_error", "Fandango search returned HTTP " + res.status + (body ? " with an unexpected response shape." : " with a non-JSON body."));
 
       const items = type => Array.isArray(body.resultsByType[type]?.items) ? body.resultsByType[type].items : [];

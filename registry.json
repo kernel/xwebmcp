@@ -1906,7 +1906,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Back to draft after surfacing HTTP 403/429 challenge and rate_limited responses from /napi/movieCalendar even when the showtimes response succeeded (matching get_theater_showtimes). Needs fresh independent QA.",
+      "notes": "Nearby screenings on one showing day. Sold-out status, incomplete display times, calendar failures and date matching have changed and await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1918,12 +1918,9 @@
       "url_patterns": [
         "https://www.fandango.com/*"
       ],
-      "status": "verified",
-      "last_verified": "2026-10-26",
-      "notes": "Page tool: every movie and showtime at one theater on one local date, plus theater details and the dates with showtimes; returns no_showtimes for empty or out-of-window dates. Reads only the site's /napi showtimes and calendar endpoints; no ticket pages, seat maps or prices. US only. Independent QA of this source on 2026-10-26: validator, compose check, domain tests and scratch tests (real AbortSignals, Ajv validation against the outputSchema, mutants) pass; live in a plain Kernel browser, invoked from /movies-in-theaters, a theater page, a movie page and /gift-cards, with every output schema-valid and no tool listed on a non-Fandango page. Live: Regal Union Square ScreenX & 4DX, Regal Essex Crossing, AMC Lincoln Square 13, AMC Empire 25, Regal Times Square and AMC 34th Street 14 two days out returned movies with screenings; an unknown theater returned theater_not_found, a far date no_showtimes, and an invalid date or extra field invalid_input. A page-side caller aborting 30 ms in got AbortError and the site request was aborted; the canceled output itself is covered offline only, because the runtime returns AbortError to the caller. Bench, plain browsers: 9/9 invocations completed on Claude Haiku 5.5 and 9/11 on GPT-6 Luna (two calls carried a field the agent invented and were rejected as invalid_input); on the theater-showtimes intent treatment was correct 5/5 on both models (control 5/5 on Haiku, 2.9x slower; 0/5 on Luna).",
-      "provenance": {
-        "qa_agent": "agt_09bd750a665f786d0ae6"
-      },
+      "status": "draft",
+      "last_verified": null,
+      "notes": "One theater's showtimes, paged by movie. Theater identity, sold-out status, incomplete display times, calendar failures and pagination await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1937,7 +1934,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Back to draft after lib/fandango-screening.js and schema fixes: allows empty areaCode on unavailable (O/R/X) seats as area_code: null (unblocking AMC and Regal Times Square maps that omit areaCode on occupied seats), trims filmFormatHeader when matching format, accepts sellIndividuallyWithinSeatBlock: null, and removes unused selection_unavailable/price_unavailable error kinds from outputSchema. Needs fresh independent QA.",
+      "notes": "Reserved-seat preview with prices and fees. Occupied seats can omit their area. The full trimmed screening format must match before reading the seat map. These changes await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1965,7 +1962,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Back to draft after lib/fandango-screening.js fixes: allows empty areaCode on unavailable (O/R/X) seats so AMC and Regal Times Square maps do not fail with site_changed (selectable available seats still require a valid matching areaCode), trims filmFormatHeader when matching format, and accepts sellIndividuallyWithinSeatBlock: null. Needs fresh independent QA.",
+      "notes": "Uncommitted ticket and seat proposals for one reserved screening. The full trimmed format must match before preparing a plan. Occupied seats may omit their area. These changes await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1977,12 +1974,9 @@
       "url_patterns": [
         "https://www.fandango.com/*"
       ],
-      "status": "verified",
-      "last_verified": "2026-10-26",
-      "notes": "Page tool: the header search box's suggestions (movies, theaters, cities, people) as ids and canonical URLs; about four per type, not the full results page. US only. Independent QA of this source on 2026-10-26: validator, compose check, domain tests and scratch tests (real AbortSignals, Ajv validation against the outputSchema, mutants) pass; live in a plain Kernel browser, invoked from /movies-in-theaters, a theater page, a movie page and /gift-cards, with every output schema-valid and no tool listed on a non-Fandango page. Live: \"Verity\" and \"Clayface\" returned movie ids, a nonsense query returned no_results, and a blank query, an unknown type or an extra field were rejected as invalid_input. A page-side caller aborting 30 ms in got AbortError and the site request was aborted; the canceled output itself is covered offline only, because the runtime returns AbortError to the caller. Bench, plain browsers, 5 pairs per intent: 13/13 invocations completed on Claude Haiku 5.5 and 10/10 on GPT-6 Luna.",
-      "provenance": {
-        "qa_agent": "agt_09bd750a665f786d0ae6"
-      },
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Header suggestions for movies, theaters, locations and people. The revised handling of cancellation during a response read awaits live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1994,12 +1988,9 @@
       "url_patterns": [
         "https://www.fandango.com/*"
       ],
-      "status": "verified",
-      "last_verified": "2026-10-26",
-      "notes": "Page tool: theaters near a US ZIP or city and state as the site's nearby-theaters list shows them, with distance, chain, amenities and whether tickets are sold online. The ZIP form is the reliable one: the site does not resolve some real city spellings and returns no_results for them. Independent QA of this source on 2026-10-26: validator, compose check, domain tests and scratch tests (real AbortSignals, Ajv validation against the outputSchema, mutants) pass; live in a plain Kernel browser, invoked from /movies-in-theaters, a theater page, a movie page and /gift-cards, with every output schema-valid and no tool listed on a non-Fandango page. Live: ZIP 10001 returned 30 theaters, Chicago, IL and St. Louis, MO returned theaters, an unknown city returned no_results, and a 4-digit ZIP, empty input or a city without a state were rejected as invalid_input. A page-side caller aborting 30 ms in got AbortError and the site request was aborted; the canceled output itself is covered offline only, because the runtime returns AbortError to the caller. Outputs containing a non-ASCII character (an accented address) arrive from the Kernel runtime as a JSON string; parsed, they match the schema. Bench, plain browsers: 10/10 invocations completed on Claude Haiku 5.5 and 10/11 on GPT-6 Luna (the failure was the agent's mistyped browser id).",
-      "provenance": {
-        "qa_agent": "agt_09bd750a665f786d0ae6"
-      },
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Nearby theaters by US ZIP or city and state. Some city spellings require a ZIP instead. The revised handling of cancellation during a response read awaits live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
