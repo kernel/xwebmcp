@@ -9,7 +9,7 @@
       type: "object", additionalProperties: false,
       properties: {
         ip: { type: "string", minLength: 2, maxLength: 45, description: "IPv4 (dotted decimal, no leading zeros) or IPv6 address, without brackets, port, CIDR suffix or surrounding whitespace. Omit it to look up the browser's own public egress address; an empty string is rejected." },
-        lang: { enum: ["en", "ru", "de", "es", "pt-BR", "fr", "zh-CN", "ja"], default: "en", description: "Language of the continent, country, region, city and capital names." }
+        lang: { type: "string", enum: ["en", "ru", "de", "es", "pt-BR", "fr", "zh-CN", "ja"], default: "en", description: "Language of the continent, country, region, city and capital names." }
       }
     },
     outputSchema: {
@@ -80,7 +80,7 @@
               description: "invalid_input: rejected before any request. invalid_ip and reserved_range: the site answered for this address. rate_limited: HTTP 429 or the cooldown after one. gated: HTTP 403. network_error: no answer from the site. site_error: another HTTP or application error. site_changed: the response is oversized, not JSON, or lacks the expected fields or the requested address."
             },
             error_message: { type: "string", minLength: 1 },
-            retry_after_seconds: { type: ["integer", "null"], description: "rate_limited only: seconds to wait before another lookup. null when the site sent no readable Retry-After, in which case this tool waits 300 seconds." }
+            retry_after_seconds: { type: ["integer", "null"], description: "rate_limited only: seconds remaining on the document's cooldown. null when a missing or invalid Retry-After caused the default wait of 300 seconds." }
           }
         }
       ]
@@ -114,31 +114,34 @@
       ip = args.ip;
     }
 
-    const now = Date.now();
-    const retryAt = window.__xwebmcp_ipwho_retry_at;
-    if (typeof retryAt === "number" && retryAt > now) {
-      const wait = Math.ceil((retryAt - now) / 1000);
-      return fail("rate_limited", "ipwho.is answered HTTP 429 earlier in this page, so no request was sent. Try again in " + wait + " seconds.", { retry_after_seconds: wait });
+    const cooldownDeadline = () => Number.isFinite(window.__xwebmcp_ipwho_retry_at) ? window.__xwebmcp_ipwho_retry_at : 0;
+    const remaining = Math.ceil((cooldownDeadline() - Date.now()) / 1000);
+    if (remaining > 0) {
+      return fail("rate_limited", "ipwho.is answered HTTP 429 earlier in this page, so no request was sent. Try again in " + remaining + " seconds.", { retry_after_seconds: remaining });
     }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    let response, text;
+    let response, bytes;
     try {
       response = await fetch(ORIGIN + "/" + (ip ?? "") + "?lang=" + encodeURIComponent(lang), { credentials: "omit", cache: "no-store", redirect: "error", signal: controller.signal });
       if (response.status === 200) {
         const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let bytes = 0;
-        text = "";
+        const buffer = new Uint8Array(MAX_BYTES);
+        let length = 0;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          bytes += value.byteLength;
-          if (bytes > MAX_BYTES) { await reader.cancel(); text = null; break; }
-          text += decoder.decode(value, { stream: true });
+          if (length + value.byteLength > MAX_BYTES) {
+            await reader.cancel();
+            return fail("site_changed", "ipwho.is answered with more than 16 KiB, far above the free endpoint's usual size; the rest was not read.");
+          }
+          buffer.set(value, length);
+          length += value.byteLength;
         }
-        if (text !== null) text += decoder.decode();
+        bytes = buffer.subarray(0, length);
+      } else {
+        controller.abort();
       }
     } catch {
       return fail("network_error", controller.signal.aborted ? "ipwho.is did not answer within 10 seconds." : "The request to ipwho.is failed before a response arrived.");
@@ -147,17 +150,55 @@
     }
 
     if (response.status === 429) {
-      const header = response.headers.get("Retry-After");
-      const wait = header !== null && /^[0-9]+$/.test(header.trim()) && Number(header) > 0 ? Math.min(Number(header), 86400) : null;
-      window.__xwebmcp_ipwho_retry_at = Date.now() + (wait ?? DEFAULT_COOLDOWN_SECONDS) * 1000;
-      return fail("rate_limited", "ipwho.is answered HTTP 429: the free endpoint allows 1,000 requests per day per client IP. " + (wait === null ? "It sent no readable Retry-After, so this tool waits " + DEFAULT_COOLDOWN_SECONDS + " seconds before sending another request." : "Try again in " + wait + " seconds."), { retry_after_seconds: wait });
+      const parseHttpDate = (header, now) => {
+        // Normalize the two obsolete HTTP-date formats to IMF-fixdate before validating.
+        let utc = header;
+        const rfc850 = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Za-z]{3})-(\d{2}) (\d{2}:\d{2}:\d{2} GMT)$/.exec(header);
+        if (rfc850) {
+          const [, weekday, day, month, shortYear, time] = rfc850;
+          const cutoff = new Date(now);
+          const latestYear = cutoff.getUTCFullYear() + 50;
+          cutoff.setUTCFullYear(latestYear);
+          const year = latestYear - (latestYear - Number(shortYear)) % 100;
+          const format = y => weekday.slice(0, 3) + ", " + day + " " + month + " " + y + " " + time;
+          utc = format(year);
+          if (Date.parse(utc) > cutoff.getTime()) utc = format(year - 100);
+        } else {
+          const asctime = /^(\w{3}) (\w{3}) ( \d|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(header);
+          if (asctime) {
+            const [, weekday, month, day, time, year] = asctime;
+            utc = weekday + ", " + day.replace(" ", "0") + " " + month + " " + year + " " + time + " GMT";
+          }
+        }
+        const date = new Date(utc);
+        return date.toUTCString() === utc ? date.getTime() : NaN;
+      };
+      const now = Date.now();
+      const header = response.headers.get("Retry-After")?.trim() ?? "";
+      const requestedDeadline = /^\d+$/.test(header)
+        ? Math.min(Number.MAX_SAFE_INTEGER, now + Number(header) * 1000)
+        : parseHttpDate(header, now);
+      const fallback = !Number.isFinite(requestedDeadline);
+      const deadline = Math.max(now, cooldownDeadline(), fallback ? now + DEFAULT_COOLDOWN_SECONDS * 1000 : requestedDeadline);
+      window.__xwebmcp_ipwho_retry_at = deadline;
+      const wait = Math.ceil((deadline - now) / 1000);
+      return fail("rate_limited", "ipwho.is answered HTTP 429. Try again in " + wait + " seconds.", {
+        retry_after_seconds: fallback && wait === DEFAULT_COOLDOWN_SECONDS ? null : wait
+      });
     }
     if (response.status === 403) return fail("gated", "ipwho.is refused the request (HTTP 403): the free endpoint does not serve it, or this network is blocked.");
     if (response.status !== 200) return fail("site_error", "ipwho.is answered HTTP " + response.status + ".");
-    if (text === null) return fail("site_changed", "ipwho.is answered with more than 16 KiB, far above the free endpoint's usual size; the rest was not read.");
-    const parse = () => { try { return JSON.parse(text); } catch { return null; } };
-    const body = parse();
+    let body;
+    try {
+      body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      return fail("site_changed", "ipwho.is answered with invalid UTF-8 or JSON.");
+    }
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail("site_changed", "ipwho.is answered with something other than a JSON object.");
+    const answered = canonical(body.ip);
+    if (ip !== null && Object.hasOwn(body, "ip") && answered !== canonical(ip)) {
+      return fail("site_changed", "The ipwho.is response is for a different address than requested or has an invalid address.");
+    }
     if (body.success === false) {
       const message = typeof body.message === "string" ? body.message.trim().toLowerCase() : "";
       if (message === "invalid ip address") return fail("invalid_ip", "ipwho.is does not recognize that as an IP address.");
@@ -169,9 +210,11 @@
     const int = v => (Number.isInteger(v) ? v : null);
     const bool = v => (typeof v === "boolean" ? v : null);
     const flat = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-    const answered = canonical(body.ip);
-    if (body.success !== true || answered === null || (ip !== null && answered !== canonical(ip)) || body.type !== (answered.startsWith("[") ? "IPv6" : "IPv4") || (str(body.country_code) === null && str(body.country) === null)) {
-      return fail("site_changed", "The ipwho.is response lacks the expected fields, carries no country data, or is for a different address than requested.");
+    const country = typeof body.country === "string" ? str(body.country.trim()) : null;
+    const code = typeof body.country_code === "string" ? body.country_code.trim() : "";
+    const countryCode = /^[A-Za-z]{2}$/.test(code) ? code.toUpperCase() : null;
+    if (body.success !== true || answered === null || body.type !== (answered.startsWith("[") ? "IPv6" : "IPv4") || (!country && !countryCode)) {
+      return fail("site_changed", "The ipwho.is response lacks the expected fields or carries no country data.");
     }
 
     const connection = flat(body.connection);
@@ -183,7 +226,7 @@
       type: body.type,
       location: {
         continent: str(body.continent), continent_code: str(body.continent_code),
-        country: str(body.country), country_code: str(body.country_code),
+        country, country_code: countryCode,
         region: str(body.region), region_code: str(body.region_code),
         city: str(body.city), postal: str(body.postal),
         latitude: num(body.latitude), longitude: num(body.longitude),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import "../extension/lib/webmcp-inputs.js";
 
 // Harness for ipwho.is lookup_ip. fetch, timers, the clock and window are stubbed; nothing here contacts the
 // live site. Addresses use documentation ranges and every location, network and organization is fabricated.
@@ -105,6 +106,12 @@ test("registry entry matches the tool file and it is a read-only page tool", () 
   assert.equal(definition.tool.annotations.readOnlyHint, true);
   assert.equal(definition.tool.inputSchema.additionalProperties, false);
   assert.equal(registry.tools.filter(t => t.domain === "ipwho.is").length, 1);
+});
+
+test("the sidepanel offers IP and language fields for lookup", () => {
+  const fields = globalThis.xw.inputs.getWebMCPFields(definition.tool.inputSchema);
+  assert.deepEqual(fields.map(field => field.name), ["ip", "lang"]);
+  assert.ok(fields[1].options.some(option => option.value === "ja"));
 });
 
 test("the tool never touches the page: no location or document access and no navigation", async () => {
@@ -226,6 +233,15 @@ test("the site's answers for invalid and reserved addresses become distinct erro
   }
 });
 
+test("address-specific errors reject a mismatched echo and allow an omitted echo", async () => {
+  for (const [message, kind] of [["Reserved range", "reserved_range"], ["Invalid IP address", "invalid_ip"]]) {
+    for (const [echo, expected] of [[{}, kind], [{ ip: "192.0.2.2" }, "site_changed"], [{ ip: null }, "site_changed"]]) {
+      const { result } = await run({ ip: "192.0.2.1" }, { fetch: () => reply(200, { success: false, message, ...echo }) });
+      assert.equal(result.error_kind, expected);
+    }
+  }
+});
+
 test("HTTP 403 is gated, whatever the body", async () => {
   for (const body of [{ success: false, message: "Free endpoint does not support native language response" }, "<html>blocked</html>"]) {
     const { result, calls } = await run({ ip: "192.0.2.1" }, { fetch: () => reply(403, body) });
@@ -343,28 +359,54 @@ test("after the cooldown the next call sends a request again", async () => {
   assert.equal(h.calls.fetch.length, 2);
 });
 
-test("a missing, non-numeric or absurd Retry-After falls back to a bounded cooldown", async () => {
+test("Retry-After accepts HTTP dates and nonnegative seconds, with a fallback for invalid headers", async () => {
   const cases = [
     [{}, null, 300],
-    [{ "Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT" }, null, 300],
-    [{ "Retry-After": "0" }, null, 300],
+    [{ "Retry-After": "Tue, 29 Sep 2026 13:00:00 GMT" }, 3600, 3600],
+    [{ "Retry-After": "Tuesday, 29-Sep-26 13:00:00 GMT" }, 3600, 3600],
+    [{ "Retry-After": "Thursday, 29-Sep-50 13:00:00 GMT" }, 757386000, 757386000],
+    [{ "Retry-After": "Tue Sep 29 13:00:00 2026" }, 3600, 3600],
+    [{ "Retry-After": "Tue, 29 Sep 2026 11:00:00 GMT" }, 0, 0],
+    [{ "Retry-After": "0" }, 0, 0],
     [{ "Retry-After": "-5" }, null, 300],
     [{ "Retry-After": "12abc" }, null, 300],
     [{ "Retry-After": "2.5" }, null, 300],
     [{ "Retry-After": "3.0" }, null, 300],
+    [{ "Retry-After": "Thu, 31 Sep 2026 13:00:00 GMT" }, null, 300],
     [{ "Retry-After": " 7 " }, 7, 7],
-    [{ "Retry-After": "999999999" }, 86400, 86400]
+    [{ "Retry-After": "999999999" }, 999999999, 999999999]
   ];
   for (const [headers, reported, cooldown] of cases) {
-    const h = harness({ fetch: () => reply(429, {}, headers) });
+    const h = harness({ fetch: (_url, _init, calls) => calls.fetch.length === 1 ? reply(429, {}, headers) : reply(200, siteBody()) });
     const first = await h.execute({});
     assert.equal(first.error_kind, "rate_limited");
     assert.equal(first.retry_after_seconds, reported, JSON.stringify(headers));
     assert.ok(conforms(definition.tool.outputSchema, first));
     const second = await h.execute({});
-    assert.equal(second.retry_after_seconds, cooldown, JSON.stringify(headers));
-    assert.equal(h.calls.fetch.length, 1);
+    if (cooldown === 0) {
+      assert.equal(second.status, "ok", JSON.stringify(headers));
+      assert.equal(h.calls.fetch.length, 2);
+    } else {
+      assert.equal(second.retry_after_seconds, cooldown, JSON.stringify(headers));
+      assert.equal(h.calls.fetch.length, 1);
+    }
   }
+});
+
+test("an in-flight 429 preserves the longer cooldown already reported", async () => {
+  let finishSecond;
+  const h = harness({ fetch: (_url, _init, calls) => calls.fetch.length === 1
+    ? reply(429, {}, { "Retry-After": "3600" })
+    : new Promise(resolve => { finishSecond = resolve; }) });
+  const first = h.execute({});
+  const second = h.execute({});
+  assert.equal((await first).retry_after_seconds, 3600);
+  h.clock.now += 1000;
+  finishSecond(reply(429, {}));
+  assert.equal((await second).retry_after_seconds, 3599);
+  h.clock.now += 300000;
+  assert.equal((await h.execute({})).retry_after_seconds, 3299);
+  assert.equal(h.calls.fetch.length, 2);
 });
 
 test("values of the wrong type or length become null or are capped", async () => {
@@ -451,6 +493,17 @@ test("a country name alone or a country code alone is enough data", async () => 
   }
 });
 
+test("success requires a nonblank country name or a two-letter country code", async () => {
+  for (const country_code of [null, " ", "ABC", "12"]) {
+    const { result } = await run({}, { fetch: () => reply(200, siteBody({ country: "  ", country_code })) });
+    assert.equal(result.error_kind, "site_changed");
+  }
+  const { result } = await run({}, { fetch: () => reply(200, siteBody({ country: "  ", country_code: " xx " })) });
+  assert.equal(result.status, "ok");
+  assert.equal(result.location.country, null);
+  assert.equal(result.location.country_code, "XX");
+});
+
 test("the body is read through a byte cap and only for HTTP 200", async () => {
   const huge = function* () { for (let i = 0; i < 96; i++) yield new Uint8Array(1 << 20); };
   const big = reply(200, "", {}, huge());
@@ -464,8 +517,9 @@ test("the body is read through a byte cap and only for HTTP 200", async () => {
 
   for (const status of [204, 400, 403, 404, 429, 500]) {
     const r = reply(status, "x".repeat(50000), { "Retry-After": "5" });
-    await run({ ip: "192.0.2.1" }, { fetch: () => r });
+    const { calls } = await run({ ip: "192.0.2.1" }, { fetch: () => r });
     assert.equal(r.state.reads, 0, String(status));
+    assert.ok(calls.fetch[0].init.signal.aborted || r.state.cancelled, String(status));
   }
 });
 
@@ -514,6 +568,13 @@ test("a body that ends in an incomplete UTF-8 sequence is not accepted", async (
   withTail.set(valid);
   withTail[valid.length] = 0xc3;
   const { result } = await run({ ip: "192.0.2.1" }, { fetch: () => reply(200, "", {}, [withTail]) });
+  assert.equal(result.error_kind, "site_changed");
+});
+
+test("invalid UTF-8 inside a JSON string is site_changed", async () => {
+  const bytes = new TextEncoder().encode(JSON.stringify(siteBody({ city: "~" })));
+  bytes[bytes.indexOf(0x7e)] = 0xff;
+  const { result } = await run({}, { fetch: () => reply(200, "", {}, [bytes]) });
   assert.equal(result.error_kind, "site_changed");
 });
 
