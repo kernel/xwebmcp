@@ -480,12 +480,25 @@ test("search_events keeps a category the search page has no filter for when ever
 const eventPage = p => (p === "/event/production/6001" ? { url: "/example-band-tickets/production/6001", html: "<html></html>" } : null);
 const unknownEvent = p => (p === "/event/production/6001" ? { status: 404, url: "/404?productionId=6001", html: "<html></html>" } : null);
 
+test("search_events only continues a partial HTML result with evidence of date order", async () => {
+  const items = [production(6001, "First match"), production(6002, "Second match")];
+  for (const sortBy of ["RANK", undefined, "DATE"]) {
+    const pages = () => ({ html: nextData({
+      initialAllProductionListParams: { sortBy },
+      initialAllProductionListData: productions(items, { total: 10 }),
+    }) });
+    const out = await harness("search_events", { route: proxy404, pages }).run({ query: "match", exclude_parking: false });
+    if (sortBy === "DATE") assert.equal(out.has_more, true);
+    else assert.equal(out.error_kind, "site_error");
+  }
+});
+
 test("search_events pages by the number of events the site's search page holds when it holds fewer than page_size", async () => {
   const performer = "/example-band-tickets--concerts-rock/performer/9001";
   const held = [6001, 6002, 6003].map(id => production(id, "Example Band"));
   const h = harness("search_events", {
     route: proxy404,
-    pages: p => (p === "/search?searchTerm=Example%20Band" ? { url: performer, html: nextData({ initialProductionListParams: { performerId: 9001 }, initialProductionListData: productions(held, { total: 30 }) }) } : null)
+    pages: p => (p === "/search?searchTerm=Example%20Band" ? { url: performer, html: nextData({ initialProductionListParams: { performerId: 9001, sortBy: "DATE" }, initialProductionListData: productions(held, { total: 30 }) }) } : null)
   });
   const result = await h.run({ query: "Example Band", page_size: 20 });
   assert.equal(result.status, "ok");
@@ -494,7 +507,7 @@ test("search_events pages by the number of events the site's search page holds w
   assert.ok(result.warnings.some(w => /page 2, page_size 3, performer_id 9001 and no query/.test(w)), "page 2 continues the performer page's list where it ends");
   const searchPage = harness("search_events", {
     route: proxy404,
-    pages: p => (p === "/search?searchTerm=band" ? { html: nextData({ initialAllProductionListParams: { query: "band" }, initialAllProductionListData: productions(held, { total: 30 }) }) } : null)
+    pages: p => (p === "/search?searchTerm=band" ? { html: nextData({ initialAllProductionListParams: { query: "band", sortBy: "DATE" }, initialAllProductionListData: productions(held, { total: 30 }) }) } : null)
   });
   const text = await searchPage.run({ query: "band", page_size: 20 });
   assert.equal(text.error_kind, "site_error");

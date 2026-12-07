@@ -217,8 +217,16 @@
       const datesApplied = (!startDate || found.params.startDate === startDate) && (!endDate || found.params.endDate === endDate);
       // With no category filter, every matching event must be present to establish the category and total.
       const categoryHeld = !!category && found.data.items.length === found.data.total && found.data.total > 0 && found.data.items.every(e => e?.categoryId === { concerts: 2, sports: 3, theater: 4 }[category]);
+      // A complete, single response can also demonstrate the order directly. A partial list cannot.
+      const items = found.data.items;
+      const dates = items.map(e => instant(e?.utcDate));
+      const singlePage = items.length === found.data.total && items.length <= pageSize;
+      const chronological = items.length <= 1 || dates.every((date, i) =>
+        date !== null && !items[i].dateTbd && !items[i].timeTbd && (i === 0 || dates[i - 1] <= date));
+      const dateOrdered = found.params.sortBy === "DATE" || (found.params.sortBy == null && singlePage && chronological);
       // A general search page includes parking unless its own search parameters exclude it.
       const ignored = [
+        !dateOrdered && "sort",
         excludeParking && !/\/performer\//.test(found.url.pathname) && found.params.excludeParking !== true && "exclude_parking",
         !datesApplied && "start_date/end_date", category && !categoryHeld && "category", checks.performer.value && "performer_id", checks.venue.value && "venue_id",
         checks.ceiling.value && "max_lowest_all_in_price"

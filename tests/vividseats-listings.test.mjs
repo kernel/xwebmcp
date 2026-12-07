@@ -156,6 +156,61 @@ test("set_listing_filters drives the zone buttons, price boxes, Deal Score and p
   assert.equal((await invoke(p, "set_listing_filters", { min_price: 180, zones: [] })).status, "unchanged");
 });
 
+test("each filter waits for its own listings before quoting the final price range", async () => {
+  const p = page({ query: "quantity=2" });
+  p.change = () => {
+    if (!p.params.has("maxPrice")) p.render();
+    else p.later(2500, () => p.render());
+  };
+  const out = await invoke(p, "set_listing_filters", { zones: ["400 Level"], max_price: 185 });
+  assert.equal(out.status, "changed");
+  assert.deepEqual(ids(out), [["VB1", 177], ["VB2", 178], ["VB5", 185]]);
+});
+
+test("a missing final filter refresh withholds the intermediate listings", async () => {
+  const p = page({ query: "quantity=2" });
+  const shown = p.shown.bind(p);
+  let stale;
+  p.change = () => {
+    if (p.params.has("maxPrice")) p.shown = () => stale;
+    else stale = shown();
+    p.render();
+  };
+  const out = await invoke(p, "set_listing_filters", { zones: ["400 Level"], max_price: 185 });
+  assert.equal(out.status, "unconfirmed");
+  assert.deepEqual(out.listings, []);
+  assert.ok(!out.available_actions.some(a => a.tool === "prepare_ticket_selection" && a.enabled));
+});
+
+test("non-USD page currency and marked foreign dollars cannot be quoted as USD", async () => {
+  const p = page({ query: "quantity=2&currency=CAD" });
+  const out = await invoke(p, READ);
+  assert.deepEqual(out.listings, []);
+  assert.ok(!out.available_actions.some(a => a.tool === "prepare_ticket_selection" && a.enabled));
+  const filter = await invoke(p, "set_listing_filters", { max_price: 200 });
+  assert.equal(filter.clicked, false);
+
+  const mixed = page({ query: "quantity=2", listings: LISTINGS.slice(0, 3) });
+  const [first, second] = mixed.document.querySelectorAll("[data-listingid]");
+  first.setAttribute("data-price", "CA$177");
+  second.querySelector('[data-testid="listing-price"]').children[1].text = "CA$178";
+  const usd = await invoke(mixed, READ);
+  assert.deepEqual(ids(usd), [["VB3", 277]]);
+});
+
+test("an 8+ filter only offers exact-eight preparation for a row that shows that split", async () => {
+  const p = page({ query: "quantity=8", listings: [
+    listing("TEN", "Balcony", "A", 150, { splits: [10] }),
+    listing("SIXORTEN", "Balcony", "B", 160, { splits: [6, 10] }),
+    listing("EIGHT", "Balcony", "C", 180, { splits: [8] }),
+  ] });
+  const action = out => out.available_actions.find(a => a.tool === "prepare_ticket_selection");
+  const limited = await invoke(p, READ, { limit: 2 });
+  assert.deepEqual(limited.listings.map(r => r.listing_id), ["TEN", "SIXORTEN"]);
+  assert.equal(action(limited).input, null);
+  assert.equal(action(await invoke(p, READ)).input.listing_id, "EIGHT");
+});
+
 test("set_listing_filters refuses a zone the page does not offer before pressing anything", async () => {
   const p = page({ query: "quantity=2" });
   const out = await invoke(p, "set_listing_filters", { zones: ["400 Level", "Upper Deck"], max_price: 200 });

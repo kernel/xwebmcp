@@ -85,7 +85,7 @@ export class VividPage {
     const p = this.params, q = Number(p.get("quantity") ?? (this.remembered && !p.has("quantity") && !this.cleared ? this.remembered : 0)), zones = (p.get("selectedGroups") || "").split(",").filter(Boolean);
     const min = Number(p.get("minPrice") || 0), max = Number(p.get("maxPrice") || Infinity), deal = Number(p.get("dealScore") || 0);
     const perks = Object.entries(PERKS).filter(([, param]) => p.get(param) === "true").map(([k]) => k);
-    const rows = this.listings.filter(l => (!q || l.splits.includes(q)) && l.price >= min && l.price <= max && l.deal >= deal && (!zones.length || zones.includes(l.zone)) && perks.every(k => l.perks.includes(k)));
+    const rows = this.listings.filter(l => (!q || (q === 8 ? l.splits.some(n => n >= 8) : l.splits.includes(q))) && l.price >= min && l.price <= max && l.deal >= deal && (!zones.length || zones.includes(l.zone)) && perks.every(k => l.perks.includes(k)));
     const sort = p.get("sort");
     const by = { highest_price: (a, b) => b.price - a.price, deal_score: (a, b) => b.deal - a.deal, row_number: (a, b) => Number(a.row) - Number(b.row), section_name: (a, b) => a.section.localeCompare(b.section) }[sort] || ((a, b) => a.price - b.price);
     return [...rows].sort(by);
