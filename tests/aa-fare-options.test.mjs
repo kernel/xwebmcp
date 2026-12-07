@@ -607,8 +607,8 @@ test("search waits through informational notices but stops on a form error", asy
     const p = searchHarness(true);
     const queryAll = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
     p.location.pathname = "/homePage.do";
-    p.resultsDocument.querySelectorAll = selector => p.location.pathname === "/homePage.do" && selector.includes("[role=alert]")
-      ? [node(isError ? "Our system is having trouble" : "Searching for flights…")] : queryAll(selector);
+    const home = new Document(`<div role="alert">${isError ? "Our system is having trouble" : "Searching for flights…"}</div>`);
+    p.resultsDocument.querySelectorAll = selector => p.location.pathname === "/homePage.do" ? home.querySelectorAll(selector) : queryAll(selector);
     p.globals.waitMs = async () => { p.location.pathname = "/booking/choose-flights/1"; };
     const out = await p.def.execute(p.input);
     assert.equal(out.status, isError ? "error" : "ok");
@@ -712,4 +712,60 @@ for (const award of [false, true]) test(`only displayed airports identify a ${aw
   assert.deepEqual([option.origin, option.destination], ["DAL", "MDW"]);
   route.querySelectorAll(".destination .city-code")[1].textContent = "DFW";
   assert.equal((await p.run("prepare_itinerary", { option_id: option.option_id })).status, "stale_selection");
+});
+
+test("a search error is not evidence of zero availability", async () => {
+  const search = searchHarness(false);
+  const doc = new Document(`<div id="weeklyCarousel"><button class="selected-slide" id="carousel-${search.input.departDate}"></button></div>
+    <span class="result-count">0 results</span><div class="error">No flights found</div><h2 role="alert">Our system is having trouble</h2>`);
+  search.resultsDocument.querySelectorAll = doc.querySelectorAll.bind(doc);
+  const out = await search.def.execute(search.input);
+  assert.equal(out.status, "error");
+  assert.equal(out.totalResults, null);
+  assert.equal(search.clicks.filter(s => s.includes("type=submit")).length, 1);
+  const p = page();
+  p.globals.document = doc;
+  assert.equal((await p.run("get_fare_options", {})).status, "error");
+  assert.equal((await p.run("prepare_itinerary", { option_id: "aa_" + "0".repeat(64) })).status, "error");
+  doc.querySelector("h2").setAttribute("hidden", "");
+  assert.equal((await search.def.execute(search.input)).status, "no_results");
+  assert.equal((await p.run("get_fare_options", {})).status, "no_results");
+});
+
+test("search and preview use the displayed stop count and duration", async () => {
+  const search = searchHarness(false);
+  const doc = new Document(`<div id="weeklyCarousel"><button class="selected-slide" id="carousel-${search.input.departDate}"></button></div>
+    <span class="result-count">1 result</span><div class="slice-details">
+      <div class="origin"><span class="city-code">DFW</span><span class="time">5:00 AM</span></div>
+      <div class="destination"><span class="city-code">ORD</span><span class="time">8:15 AM</span></div>
+      <span class="flight-number">AA 1234</span><span class="transportation-type"><i class="plane"></i></span>
+      <div hidden><span class="stops">Nonstop</span><span class="duration">2h</span></div>
+      <span class="stops">1 stop</span><span class="duration">3h 15m</span>
+      <button class="btn-flight"><span class="per-pax-amount">$286</span><span class="hidden-product-group">Main</span>
+        <span class="a11y-drawer-button-text">One way, per person</span></button>
+    </div>`);
+  search.resultsDocument.querySelectorAll = doc.querySelectorAll.bind(doc);
+  const { flights: [flight] } = await search.def.execute(search.input);
+  assert.deepEqual([flight.stops, flight.durationMinutes], [1, 195]);
+  const p = page();
+  p.globals.document = doc;
+  const { options: [option] } = await p.run("get_fare_options", {});
+  assert.deepEqual([option.stops, option.duration_minutes], [1, 195]);
+  const preview = () => p.run("prepare_itinerary", { option_id: option.option_id });
+  assert.equal((await preview()).status, "prepared");
+  const stops = doc.querySelectorAll(".stops")[1];
+  stops.textContent = "2 stops";
+  assert.equal((await preview()).status, "stale_selection");
+  stops.textContent = "1 stop";
+  doc.querySelectorAll(".duration")[1].textContent = "4h";
+  assert.equal((await preview()).status, "stale_selection");
+});
+
+test("hidden calendar buttons neither duplicate dates nor count toward the limit", async () => {
+  const p = page({ calendarCount: 20 });
+  const original = (await p.run("get_fare_options", {})).calendar;
+  p.days.unshift(...p.days.map(day => node("", {}, {}, { id: day.id, getClientRects: () => [] })));
+  const listed = await p.run("get_fare_options", {});
+  assert.equal(listed.status, "ok");
+  assert.deepEqual(listed.calendar, original);
 });

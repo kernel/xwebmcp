@@ -261,19 +261,19 @@
           )
             return { kind: "blocked" };
           if (!submitted) return { kind: "waiting" };
-          const notices = [
-            ...document.querySelectorAll(
-              "[role=alert],.error,.error-message,.message",
-            ),
-          ]
-            .filter(visible)
-            .map((e) => e.textContent.trim())
-            .filter(Boolean);
-          const searchFailed = () => notices.some(t => /our system is having trouble|something went wrong|unable to process|invalid (?:airport|date)/i.test(t)) ||
-            [...document.querySelectorAll(".error,.error-message")].some(e => visible(e) && e.textContent.trim());
-          if (location.origin !== "https://www.aa.com" || location.pathname !== "/booking/choose-flights/1")
-            return { kind: searchFailed() ? "error" : "waiting" };
           // @xwebmcp-inline lib/aa-results-state.js
+          const aaSearchNotice = (visible) => {
+            let empty = false;
+            for (const el of document.querySelectorAll("[role=alert],.error,.error-message,.message,.no-results h2")) {
+              if (!visible(el)) continue;
+              const text = el.textContent.trim();
+              if (!text) continue;
+              if (/our system is having trouble|something went wrong|unable to process|invalid (?:airport|date)/i.test(text)) return "error";
+              if (/no flights (are |were )?(available|found)|could(n.t| not) find (any )?flights|no results/i.test(text)) empty = true;
+              else if (el.matches(".error,.error-message")) return "error";
+            }
+            return empty ? "empty" : null;
+          };
           const aaResultsState = (visible, countPattern) => {
             const loading = (root) => {
               const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
@@ -299,18 +299,18 @@
             return { loading: false, total };
           };
           // @xwebmcp-end
+          const notice = aaSearchNotice(visible);
+          if (notice === "error") return { kind: "error" };
+          if (location.origin !== "https://www.aa.com" || location.pathname !== "/booking/choose-flights/1") return { kind: "waiting" };
           const state = aaResultsState(visible, /([\d,]+)\s+results?/i);
           if (state.loading) return { kind: "waiting" };
           const { total } = state;
           const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')].filter(visible);
           const dateMatches = dates.length === 1 && dates[0].id === `carousel-${expected.departDate}`;
-          const emptyNotice = [...notices, ...[...document.querySelectorAll(".no-results h2")]
-            .filter(visible).map(e => e.textContent.trim())].some(t =>
-            /no flights (are |were )?(available|found)|could(n.t| not) find (any )?flights|no results/i.test(t));
           const hasPrice = [...document.querySelectorAll(selector)].some(e => visible(e) && e.textContent.trim());
-          if (emptyNotice && (total > 0 || hasPrice)) return { kind: "waiting" };
-          if (total === 0 || emptyNotice) return dateMatches ? { kind: "no_results", total: 0 } : { kind: "unconfirmed_date" };
-          if (total === null || !hasPrice) return { kind: searchFailed() ? "error" : "waiting" };
+          if (notice === "empty" && (total > 0 || hasPrice)) return { kind: "waiting" };
+          if (total === 0 || notice === "empty") return dateMatches ? { kind: "no_results", total: 0 } : { kind: "unconfirmed_date" };
+          if (total === null || !hasPrice) return { kind: "waiting" };
           if (!dateMatches) return { kind: "unconfirmed_date" };
           const text = (e) =>
             (e?.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -321,7 +321,6 @@
           for (const [index, row] of rows.entries()) {
             const offered = [...row.querySelectorAll("button.btn-flight")].filter(b => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
             if (!offered.length) continue;
-            const get = (sel) => text(row.querySelector(sel));
             const displayed = (sel) => text([...row.querySelectorAll(sel)].find(visible));
             const numbers = [
               ...row.querySelectorAll(".flight-number"),
@@ -401,12 +400,12 @@
             if (!prices.length) continue;
             const dep = time(expected.pay_with === "miles" ? ".origin .flt-times" : ".origin .time"),
               arr = time(expected.pay_with === "miles" ? ".destination .flt-times" : ".destination .time");
-            const duration = get(".duration"),
+            const duration = displayed(".duration"),
               h = duration.match(/(\d+)h/),
               m = duration.match(/(\d+)m/);
             const minutes =
               Number(h?.[1] ?? 0) * 60 + Number(m?.[1] ?? 0);
-            const stopText = get(".stops"),
+            const stopText = displayed(".stops"),
               stops = /Nonstop/i.test(stopText)
                 ? 0
                 : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);

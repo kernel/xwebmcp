@@ -108,6 +108,18 @@
   },
   "execute": async (input, context) => {
     // @xwebmcp-inline lib/aa-results-state.js
+    const aaSearchNotice = (visible) => {
+      let empty = false;
+      for (const el of document.querySelectorAll("[role=alert],.error,.error-message,.message,.no-results h2")) {
+        if (!visible(el)) continue;
+        const text = el.textContent.trim();
+        if (!text) continue;
+        if (/our system is having trouble|something went wrong|unable to process|invalid (?:airport|date)/i.test(text)) return "error";
+        if (/no flights (are |were )?(available|found)|could(n.t| not) find (any )?flights|no results/i.test(text)) empty = true;
+        else if (el.matches(".error,.error-message")) return "error";
+      }
+      return empty ? "empty" : null;
+    };
     const aaResultsState = (visible, countPattern) => {
       const loading = (root) => {
         const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
@@ -163,6 +175,7 @@
     };
     const aaVisible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
     const aaReadOptions = () => {
+      if (aaSearchNotice(aaVisible) === "error") return { failure: aaFail("error", "American reported a search error. No availability conclusion was made.") };
       const state = aaResultsState(aaVisible, /^([\d,]+)\s+results?$/i);
       if (state.loading) return { failure: aaFail("loading", "American is updating the results. Wait for the page to finish loading before reading fares.") };
       if (state.total === null) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
@@ -189,7 +202,6 @@
           .filter(({ raw }) => raw);
         if (!buttons.length) continue;
         if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
-        const get = (selector) => aaText(row.querySelector(selector));
         const origin = displayed(row, ".origin .city-code"), destination = displayed(row, ".destination .city-code");
         const flight_numbers = [...row.querySelectorAll(".flight-number")].map(aaText);
         const time = (selector) => {
@@ -201,9 +213,9 @@
         };
         const departure = time(award ? ".origin .flt-times" : ".origin .time");
         const arrival = time(award ? ".destination .flt-times" : ".destination .time");
-        const duration = get(".duration"), hours = duration.match(/(\d+)h/), minutes = duration.match(/(\d+)m/);
+        const duration = displayed(row, ".duration"), hours = duration.match(/(\d+)h/), minutes = duration.match(/(\d+)m/);
         const duration_minutes = Number(hours?.[1] ?? 0) * 60 + Number(minutes?.[1] ?? 0);
-        const stopsText = get(".stops"), stops = /Nonstop/i.test(stopsText) ? 0 : Number(stopsText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
+        const stopsText = displayed(row, ".stops"), stops = /Nonstop/i.test(stopsText) ? 0 : Number(stopsText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
         const modes = [...row.querySelectorAll(".transportation-type")].map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
         const transport_types = award && !modes.length ? flight_numbers.map(() => "unknown") : modes;
         if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || duration_minutes < 1 || duration_minutes > 10000) throw Error("Incomplete flight row");
