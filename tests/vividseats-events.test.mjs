@@ -359,6 +359,17 @@ test("search_events never turns blocks or drift into empty results", async () =>
   assert.equal((await thrown.run({ query: "band" })).error_kind, "site_error");
 });
 
+test("search_events keeps nullable local date fields for impossible calendar dates", async () => {
+  const dates = ["2099-13-10", "2099-02-29", "2096-02-29"];
+  const items = dates.map((date, i) => production(6001 + i, "Example Band", { localDate: date + "T19:30:00-05:00[America/Chicago]" }));
+  const h = harness("search_events", { route: () => ({ status: 200, body: productions(items) }) });
+  const out = await h.run({ query: "band" });
+  assert.equal(out.status, "ok");
+  assert.deepEqual(out.events.map(e => [e.local_date, e.local_time, e.weekday]), [
+    [null, null, null], [null, null, null], ["2096-02-29", "19:30", "Wednesday"]
+  ]);
+});
+
 test("search_events skips malformed events with a warning and bounds site text", async () => {
   const items = [production(6001, "  Band\u0000\u0007\nName " + "x".repeat(400)), { name: "No id" }];
   const h = harness("search_events", { route: p => (p.startsWith("/hermes/api/v1/productions?") ? { status: 200, body: productions(items) } : null) });

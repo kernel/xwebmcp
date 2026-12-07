@@ -129,10 +129,13 @@
       if (!Number.isInteger(value) || value < min || value > max) return { error: fail("invalid_input", name + " must be an integer from " + min + " to " + max + ".") };
       return { value };
     };
+    const isCalendarDate = value => {
+      const parsed = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(value + "T00:00:00Z") : null;
+      return parsed !== null && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    };
     const calendar = (value, name) => {
       if (value === undefined) return { value: null };
-      const parsed = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(value + "T00:00:00Z") : null;
-      if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return { error: fail("invalid_input", name + " must be a real calendar date, YYYY-MM-DD.") };
+      if (!isCalendarDate(value)) return { error: fail("invalid_input", name + " must be a real calendar date, YYYY-MM-DD.") };
       return { value };
     };
     const checks = {
@@ -183,7 +186,7 @@
     const count = value => (Number.isInteger(value) && value >= 0 ? value : null);
     const zoned = value => {
       const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?(?:\[([A-Za-z0-9_\/+-]{1,64})\])?$/.exec(typeof value === "string" ? value : "");
-      return m ? { date: m[1], time: m[2], zone: m[3] ?? null } : null;
+      return m && isCalendarDate(m[1]) ? { date: m[1], time: m[2], zone: m[3] ?? null } : null;
     };
     const instant = value => {
       const t = new Date(typeof value === "string" ? value.replace(/\[.*\]$/, "") : NaN);

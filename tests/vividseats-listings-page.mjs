@@ -30,8 +30,8 @@ export class Node extends El {
 const n = (tag, attrs = {}, children = [], text = "") => new Node(tag, { attrs, children, text });
 
 // One fabricated listing: zone is a zone id, splits the quantities it sells together.
-export const listing = (id, section, row, price, { zone = "19700", splits = [2], deal = 8.5, label = "Great", badges = [], perks = [] } = {}) =>
-  ({ id, section, row, price, zone, splits, deal, label, badges, perks });
+export const listing = (id, section, row, price, { displayedPrice = price, zone = "19700", splits = [2], deal = 8.5, label = "Great", badges = [], perks = [] } = {}) =>
+  ({ id, section, row, price, displayedPrice, zone, splits, deal, label, badges, perks });
 export const ZONES = [["19992", "200 Level - Corner"], ["19700", "400 Level"], ["19995", "Floor"]];
 export const PERKS = { "ada-accessible": "adaAccessible", discount: "discount", "super-seller": "superSeller", "front-of-section": "frontOfSection", "club-seats": "clubSeats", vip: "vip" };
 const SORT_PARAMS = { "lowest-price": null, "highest-price": "highest_price", "deal-score": "deal_score", "row-number": "row_number", "section-number": "section_name" };
@@ -42,11 +42,8 @@ export const EVENT_PATH = "/example-band-tickets-springfield-example-hall-10-10-
 export class VividPage {
   // error: the panel shows the bot-protection error. prompt: the 'How many tickets?' prompt is open (default: no quantity
   // in the query). batch: rows the panel loads at first and per scroll. path/query: the page's URL.
-  // gated: the number of event-page loads the bot protection refuses (like error) before one after mouse input loads
-  // its listings; the live page sometimes refuses a load that follows input, too.
-  constructor({ listings, error = false, gated = false, prompt, batch = 20, more = 16, path = EVENT_PATH, query = "", cookie = "locale=en-US; pgid=416", registered = null } = {}) {
-    Object.assign(this, { listings, error: error || gated, gated, batch, more, path, cookie, registered });
-    this.mouseInput = 0;
+  constructor({ listings, error = false, prompt, batch = 20, more = 16, path = EVENT_PATH, query = "", cookie = "locale=en-US; pgid=416", registered = null } = {}) {
+    Object.assign(this, { listings, error, batch, more, path, cookie, registered });
     this.params = new URLSearchParams(query);
     this.prompt = prompt ?? !this.params.has("quantity");
     this.presses = [];
@@ -70,11 +67,6 @@ export class VividPage {
     // The live page restores the last chosen quantity on a later visit without putting it in its URL.
     this.remembered = this.params.get("quantity") ?? this.remembered ?? null;
     this.prompt = this.path === EVENT_PATH && !this.remembered;
-    if (this.gated && this.path === EVENT_PATH) {
-      this.refused = this.refused || 0;
-      this.error = this.refused < this.gated || !this.mouseInput;
-      if (this.error) this.refused++;
-    }
     this.load();
   }
 
@@ -195,7 +187,7 @@ export class VividPage {
         ...l.badges.map(b => n("div", { "data-testid": "badge-PRICE" }, [], b)),
         n("span", { "data-testid": "deal-score-value" }, [], String(l.deal)), n("span", { "data-testid": "deal-score-label" }, [], l.label),
         n("button", { "data-testid": "fees-included-text" }, [], "Fees Incl."),
-        n("span", { "data-testid": "listing-price" }, [n("span", {}, [], " Original Price "), n("span", {}, [], "$" + l.price)])
+        n("span", { "data-testid": "listing-price" }, [n("span", {}, [], " Original Price "), n("span", {}, [], "$" + l.displayedPrice)])
       ])
     ])]);
   }
@@ -272,15 +264,14 @@ export function tool(name) {
   return definition;
 }
 // Page tools run as execute.toString() in the page. cdp tools get the runtime's js(), which runs a function in the page with
-// its argument revived from JSON, cdp() for mouse input, and gotoUrl, pageInfo and waitMs.
+// its argument revived from JSON, and gotoUrl, pageInfo and waitMs.
 export async function invoke(page, name, input = {}, context = {}) {
   const definition = tool(name);
   const js = async (fn, { arg } = {}) => {
     if (page.failJsOnce) { page.failJsOnce = false; throw new Error("Execution context was destroyed"); }
     return vm.runInNewContext(`(${fn.toString()})`, page.globals())(JSON.parse(JSON.stringify(arg ?? null)));
   };
-  const cdp = async (method, params) => { if (method === "Input.dispatchMouseEvent") page.mouseInput++; else throw new Error("unexpected cdp " + method); };
-  const runtime = { js, cdp, URL, Date: page.clock.Date, gotoUrl: async url => { page.navigate(url); return {}; }, pageInfo: async () => ({ url: page.location.href, ready_state: "complete" }), waitMs: ms => new Promise(resolve => page.clock.setTimeout(resolve, ms)) };
+  const runtime = { js, URL, Date: page.clock.Date, gotoUrl: async url => { page.navigate(url); return {}; }, pageInfo: async () => ({ url: page.location.href, ready_state: "complete" }), waitMs: ms => new Promise(resolve => page.clock.setTimeout(resolve, ms)) };
   const execute = definition.kind === "cdp" ? vm.runInNewContext(`(${definition.execute.toString()})`, runtime) : vm.runInNewContext(`(${definition.execute.toString()})`, page.globals());
   const out = JSON.parse(JSON.stringify(await execute(input, context)));
   validate(definition.tool.outputSchema, out);

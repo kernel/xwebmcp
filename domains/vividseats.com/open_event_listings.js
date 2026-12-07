@@ -86,7 +86,7 @@
     match: { url_patterns: ["https://www.vividseats.com/*"] },
     tool: {
       name: "open_event_listings",
-      description: "Open a Vivid Seats event page and return its listings panel as list_listings reads it, in one call. Pass the event url from search_events and, for a price for N tickets together, quantity: the tool opens the page's own address for that quantity (…?quantity=N, the URL the page uses itself once a quantity is chosen), so the page lists only rows sold together in that quantity and shows no 'How many tickets?' prompt. Reopening the current event keeps its listing filters and sort. If the page does not apply the requested quantity, returns not_ready without quoting rows. Navigates the tab; changes no site or account state. Afterwards use list_listings, set_ticket_quantity, set_listing_sort, set_listing_filters and show_more_listings on the opened page. Vivid Seats' bot protection holds listings back until the page has had mouse input; the tool moves the mouse over the page after it loads and, if the panel still shows 'Sorry, there was an error', may retry an unfiltered page before returning not_ready. A filtered page keeps its settings and reports the error. After it returns, list the page's tools again: the new page's tools have new tool_refs.",
+      description: "Open a Vivid Seats event page and return its listings panel as list_listings reads it, in one call. Pass the event url from search_events and, for a price for N tickets together, quantity: the tool opens the page's own address for that quantity (…?quantity=N, the URL the page uses itself once a quantity is chosen), so the page lists only rows sold together in that quantity and shows no 'How many tickets?' prompt. Reopening the current event keeps its listing filters and sort. If the page does not apply the requested quantity, returns not_ready without quoting rows. Navigates the tab; changes no site or account state. Afterwards use list_listings, set_ticket_quantity, set_listing_sort, set_listing_filters and show_more_listings on the opened page. If the listings panel shows an error, returns not_ready after the single navigation. After it returns, list the page's tools again: the new page's tools have new tool_refs.",
       inputSchema: {
         type: "object", additionalProperties: false, required: ["event"],
         properties: {
@@ -131,7 +131,7 @@
       // @xwebmcp-end
       const emptyEnvelope = (status, message, next_steps = []) => vslEmptyEnvelope(status, message, { limit: valid ? limit : 0, next_steps });
       // Reads the page the tab shows, as list_listings does.
-      const readOnce = settle => js(async (arg) => {
+      const readOnce = () => js(async (arg) => {
         // @xwebmcp-inline lib/vividseats-page-path.js
         // Validate the encoded URL segment while keeping the site's original spelling for record lookups.
         const vsPageId = (pathname, kind) => {
@@ -176,10 +176,12 @@
         const VSL_PANEL_ERROR = "The listings panel shows 'Sorry, there was an error'. Reload the current page to preserve its sort and filters, then call list_listings.";
 
         const vslSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-        const vslVisible = e => !!e && e.getClientRects().length > 0;
+        const vslVisible = e => !!e && e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true }) ?? true);
+        const vslUsable = e => vslVisible(e) && !e.disabled && e.getAttribute("aria-disabled") !== "true";
         const vslText = e => (e?.textContent || "").replace(/\s+/g, " ").trim();
         const vslQ = selector => document.querySelector(selector);
         const vslAll = (selector, root = document) => [...root.querySelectorAll(selector)];
+        const vslControl = (selector, root) => vslAll(selector, root).find(vslUsable);
         const vslWaitFor = async (test, ms) => {
           const until = Date.now() + ms;
           let value = test();
@@ -191,9 +193,11 @@
           return match ? Number(match[1].replace(/,/g, "")) : null;
         };
         const vslRowPrice = node => {
-          const label = vslText(node.querySelector('[data-testid="listing-price"]')).replace(/Original Price/i, "").trim();
-          const text = (node.getAttribute("data-price") || label).trim();
-          return { text, amount: label && vslDollars(label) === null ? null : vslDollars(text) };
+          const label = node.querySelector('[data-testid="listing-price"]');
+          const text = vslVisible(label) ? vslText(label).replace(/Original Price/i, "").trim() : "";
+          const amount = vslDollars(text);
+          const metadata = node.getAttribute("data-price");
+          return { text, amount: metadata === null || vslDollars(metadata.trim()) === amount ? amount : null };
         };
         const vslParams = () => new URLSearchParams(location.search);
         const vslSelectedZones = () => (vslParams().get("selectedGroups") || "").split(/[,|]/).filter(Boolean);
@@ -201,21 +205,25 @@
 
         const vslQuantityPrompt = () => vslAll('[role="dialog"]').find(d => vslVisible(d) && /How many tickets/i.test(vslText(d))) || null;
         const vslControls = () => ({
-          quantity: vslQ('[data-testid="show-quantity-filter-button"]'),
-          price: vslQ('[data-testid="show-price-filter-button"]'),
-          perks: vslQ('[data-testid="show-type-filter-button"]'),
-          sort: vslQ('[data-testid="listing-sort-label"]'),
-          clear: vslQ('[data-testid="clear-filters-button"]'),
+          quantity: vslControl('[data-testid="show-quantity-filter-button"]'),
+          price: vslControl('[data-testid="show-price-filter-button"]'),
+          perks: vslControl('[data-testid="show-type-filter-button"]'),
+          sort: vslControl('[data-testid="listing-sort-label"]'),
+          clear: vslControl('[data-testid="clear-filters-button"]'),
           // The page renders each zone button more than once; keep one visible copy per zone.
           zones: [...vslAll('[data-testid^="group-button-"]').reduce((seen, b) => {
             const id = b.getAttribute("data-testid");
-            if (/^group-button-\d+$/.test(id) && vslVisible(b) && !seen.has(id)) seen.set(id, b);
+            if (/^group-button-\d+$/.test(id) && vslUsable(b) && !seen.has(id)) seen.set(id, b);
             return seen;
           }, new Map()).values()]
         });
         const vslCountText = () => vslAll('[data-testid="listings-header"] span').map(vslText).find(t => /^\d[\d,]* listings?$/.test(t)) ?? null;
         const vslRowNodes = () => { const panel = vslQ('[data-testid="listings-container"]'); return panel ? vslAll("[data-listingid]", panel) : []; };
-        const vslRowsKey = () => vslRowNodes().map(n => n.getAttribute("data-listingid") + ":" + n.getAttribute("data-price")).join(",");
+        const vslRowsKey = () => JSON.stringify(vslRowNodes().map(n => [
+          n.getAttribute("data-listingid"), n.getAttribute("data-price"),
+          vslText(n.querySelector('[id^="section-"]')), vslText(n.querySelector('[data-testid="listing-price"]')),
+          vslText(n.querySelector('[data-testid="deal-score-value"]'))
+        ]));
         const vslPanelError = () => vslVisible(vslQ('[data-testid="tickets-response-error"]'));
 
         const vslPage = () => {
@@ -251,18 +259,19 @@
           };
         };
 
-        // A row as the panel shows it, or the fields it lacks.
+        // Mark unreadable rows so their visible fields can still be checked against the controls.
         const vslRow = (node, index) => {
           const id = node.getAttribute("data-listingid");
           const section = vslAll("[data-testid]", node).map(e => [e.getAttribute("data-testid"), vslText(e)]).find(([t, x]) => x && t === x)?.[1] ?? null;
           const rowText = vslText(node.querySelector('[data-testid="row"]')).replace(/^Row\s*/i, "") || node.getAttribute("data-rowid") || null;
           const tickets = /([1-9]\d*)(?:\s*[–-]\s*([1-9]\d*))?\s+tickets?\b/i.exec(vslText(node.querySelector('[id^="section-"]')) || vslText(node));
           const { text: priceText, amount: price } = vslRowPrice(node);
-          const scoreText = vslText(node.querySelector('[data-testid="deal-score-value"]')) || node.getAttribute("data-dealscore");
+          const scoreNode = node.querySelector('[data-testid="deal-score-value"]');
+          const scoreText = vslVisible(scoreNode) ? vslText(scoreNode) : "";
           const score = scoreText ? Number(scoreText) : NaN;
           const missing = [!id || !VSL_ID.test(id) ? "listing_id" : null, section ? null : "section", price > 0 ? null : "price"].filter(Boolean);
-          if (missing.length) return { missing };
           return {
+            ...(missing.length ? { missing } : {}),
             position: index + 1, listing_id: id, section, row: rowText,
             tickets_text: tickets ? tickets[0].replace(/\s+/g, " ") : null,
             min_tickets: tickets ? Number(tickets[1]) : null, max_tickets: tickets ? Number(tickets[2] || tickets[1]) : null,
@@ -272,6 +281,25 @@
             deal_label: vslText(node.querySelector('[data-testid="deal-score-label"]')) || null,
             badges: vslAll('[data-testid^="badge-"]', node).map(vslText).filter(Boolean).slice(0, 10)
           };
+        };
+
+        // A row outside the response window (or missing its id) can still contradict the controls.
+        const vslRowsMatchView = (rows, view) => {
+          let previous = null;
+          for (const row of rows) {
+            if (view.quantity !== null && (row.max_tickets === null || row.max_tickets < view.quantity ||
+                (view.quantity < 8 && row.min_tickets > view.quantity))) return false;
+            const price = row.price_per_ticket;
+            if (price !== null && ((view.min_price !== null && price < view.min_price) ||
+                (view.max_price !== null && price > view.max_price))) return false;
+            if (view.deal_score_min !== null && (row.deal_score === null || row.deal_score < view.deal_score_min)) return false;
+            const value = view.sort === "deal_score" ? row.deal_score : price;
+            if (value === null) continue;
+            if (previous !== null && view.sort === "lowest_price" && value < previous) return false;
+            if (previous !== null && (view.sort === "highest_price" || view.sort === "deal_score") && value > previous) return false;
+            previous = value;
+          }
+          return true;
         };
 
         const vslPanelState = () => {
@@ -284,7 +312,7 @@
         };
 
         // Waits until the panel shows listings, none, or its error, and its rows have stayed the same for quiet_ms.
-        const vslSettle = async ({ ms = 8000, quiet_ms = 600, onEvent, signal } = {}) => {
+        const vslSettle = async ({ ms = 8000, quiet_ms = 600, onEvent, signal, confirm } = {}) => {
           const until = Date.now() + ms;
           let key = null, since = 0;
           while (Date.now() < until && onEvent()) {
@@ -296,7 +324,9 @@
             } else {
               const now = vslRowsKey() + "|" + vslCountText();
               if (now !== key) { key = now; since = Date.now(); }
-              else if (Date.now() - since >= quiet_ms) return true;
+              else if (Date.now() - since >= quiet_ms) {
+                if (!confirm || (confirm() && vslRowsMatchView(vslRowNodes().map(vslRow), vslView()))) return true;
+              }
             }
             await vslSleep(150);
           }
@@ -321,10 +351,14 @@
           const prompt = s.page.quantity_prompt;
           const c = s.controls;
           add("list_listings", ready, false, win && win.next_offset !== null ? { offset: win.next_offset } : { offset: 0 }, ready ? "Reads the loaded rows again; never changes the page." : "The panel has no listings to read yet.");
-          const quantityOffered = prompt || !!c.quantity;
-          add("set_ticket_quantity", quantityOffered && ready, true, { quantity: s.view.quantity === 2 ? 1 : 2 },
-            !quantityOffered ? "The page shows no quantity control." : !ready ? (s.state === "error" ? VSL_PANEL_ERROR : "The panel has no listings yet.") : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
-            { quantity: [1, 2, 3, 4, 5, 6, 7, 8] });
+          const quantities = [1, 2, 3, 4, 5, 6, 7, 8];
+          const dialog = vslQuantityPrompt();
+          const choices = dialog ? vslAll("button", dialog).filter(vslUsable).map(vslText) : [];
+          const offered = dialog ? quantities.filter(q => choices.includes(q === 8 ? "8+" : String(q))) : c.quantity ? quantities : [];
+          const suggested = s.view.quantity === 2 ? 1 : 2;
+          add("set_ticket_quantity", !!offered.length && ready, true, { quantity: offered.includes(suggested) ? suggested : offered[0] },
+            !offered.length ? "The page offers no active quantity choice." : !ready ? (s.state === "error" ? VSL_PANEL_ERROR : "The panel has no listings yet.") : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
+            { quantity: offered });
           const actionable = ready && !prompt;
           const blocked = prompt ? "Answer the page's 'How many tickets?' prompt first (set_ticket_quantity)." : s.state === "error" ? VSL_PANEL_ERROR : "The panel has no listings yet.";
           add("set_listing_sort", actionable && !!c.sort, true, { sort: s.view.sort === "deal_score" ? "lowest_price" : "deal_score" },
@@ -365,13 +399,13 @@
 
         // Reads the page after it settles and returns { snapshot, envelope }.
         const VSL_WRONG_PAGE = "This is not a Vivid Seats event page. Open one with open_event_listings (an event url from search_events, optionally with a quantity), or navigate to an event URL ending in /production/<id> and call this tool there.";
-        const vslRead = async ({ self, offset = 0, limit = 20, settle_ms = 8000, require_settled = false, expected_path = location.pathname, signal } = {}) => {
+        const vslRead = async ({ self, offset = 0, limit = 20, settle_ms = 8000, require_settled = false, expected_path = location.pathname, signal, confirm } = {}) => {
           const onEvent = () => vslProductionId() !== null && location.pathname.replace(/\/$/, "") === expected_path.replace(/\/$/, "");
           const wrongPage = () => ({ snapshot: null, envelope: vslEmptyEnvelope("wrong_page", VSL_WRONG_PAGE, { offset, limit, next_steps: [VSL_WRONG_PAGE] }) });
           if (!onEvent()) return wrongPage();
           signal?.throwIfAborted();
           const registered = await vslRegisteredTools(self);
-          const settled = await vslSettle({ ms: settle_ms, onEvent, signal });
+          const settled = await vslSettle({ ms: settle_ms, onEvent, signal, confirm });
           signal?.throwIfAborted();
           if (!onEvent()) return wrongPage();
           const currency = vslParams().get("currency");
@@ -381,7 +415,6 @@
           }
           const observedState = vslPanelState();
           const changing = !settled && (observedState === "ready" || observedState === "empty");
-          const state = require_settled && changing ? "loading" : observedState;
           const nodes = vslRowNodes();
           const parsed = nodes.map(vslRow);
           const rows = parsed.filter(r => !r.missing);
@@ -389,6 +422,9 @@
           const announced = countText === null ? null : Number(countText.replace(/[^\d]/g, ""));
           const page = vslPage();
           const view = vslView();
+          const unconfirmed = (observedState === "ready" || observedState === "empty") &&
+            ((confirm && !confirm()) || !vslRowsMatchView(parsed, view));
+          const state = unconfirmed || (require_settled && changing) ? "loading" : observedState;
           const pg = (/(?:^|;\s*)pgid=(\d{1,6})(?:;|$)/.exec(document.cookie) || [])[1] ?? null;
           const more = announced !== null && nodes.length < announced && !!vslQ('[data-testid="intersection-observer-ref"]');
           const s = { state, page, view, selectedZones: vslSelectedZones(), controls: vslControls(), price_group_id: pg, announced, rendered: nodes.length, more_on_page: more };
@@ -397,17 +433,18 @@
           const win = { offset, limit, returned_rows: slice.length, next_offset: limit > 0 && offset + limit < listed.length ? offset + limit : null };
           const actions = vslActions(s, slice, registered, win);
           const warnings = [];
-          if (changing && settle_ms > 0) warnings.push("The listings panel was still changing when read.");
+          if (changing && !unconfirmed && settle_ms > 0) warnings.push("The listings panel was still changing when read.");
           if (parsed.length !== rows.length) warnings.push((parsed.length - rows.length) + " loaded row(s) without a listing id, section or supported USD price were skipped.");
           if (!pg) warnings.push("The page has no price-group cookie; prepare_ticket_selection then uses the site's default price group.");
           if (view.sort === "unknown") warnings.push("The page's URL names a sort this tool does not know: " + vslParams().get("sort") + ".");
-          const message = state === "error" ? VSL_PANEL_ERROR
+          const message = unconfirmed ? "The listings panel has not confirmed the current settings. Read it again before using a listing."
+            : state === "error" ? VSL_PANEL_ERROR
             : state === "loading" ? "The listings panel has not finished loading."
             : page.quantity_prompt ? "The page asks 'How many tickets?' over the listings; until it is answered the panel lists every quantity."
             : state === "empty" ? "The listings panel shows 0 listings for the page's current filters."
             : "The listings panel shows " + announced + " listing(s) " + (view.quantity ? "for " + view.quantity + (view.quantity === 8 ? "+" : "") + " ticket(s) together" : "for any quantity") + ", sorted by " + (VSL_SORTS[view.sort]?.label ?? "an unknown order") + "; it has loaded " + nodes.length + ".";
           const envelope = {
-            status: state === "ready" ? "ok" : state === "empty" ? "no_listings" : "not_ready", message,
+            status: confirm && unconfirmed ? "unconfirmed" : state === "ready" ? "ok" : state === "empty" ? "no_listings" : "not_ready", message,
             page, view,
             results: { state, announced_listings: announced, rendered_rows: nodes.length, skipped_rows: parsed.length - rows.length, offset, limit, returned_rows: win.returned_rows, next_offset: win.next_offset, more_on_page: more },
             listings: slice, price_group_id: pg, warnings,
@@ -416,13 +453,13 @@
           return { snapshot: s, envelope };
         };
         // @xwebmcp-end
-        return (await vslRead({ self: "open_event_listings", limit: arg.limit, settle_ms: arg.settle, expected_path: arg.path, require_settled: true })).envelope;
-      }, { arg: { limit, settle, path: targetPath } });
-      const read = async settle => {
-        try { return await readOnce(settle); } catch {
+        return (await vslRead({ self: "open_event_listings", limit: arg.limit, settle_ms: 12000, expected_path: arg.path, require_settled: true })).envelope;
+      }, { arg: { limit, path: targetPath } });
+      const read = async () => {
+        try { return await readOnce(); } catch {
           if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled.");
           await waitMs(300);
-          try { return await readOnce(settle); } catch { return emptyEnvelope("not_ready", "The page navigated or reloaded while being read."); }
+          try { return await readOnce(); } catch { return emptyEnvelope("not_ready", "The page navigated or reloaded while being read."); }
         }
       };
       if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled before navigating.");
@@ -443,33 +480,7 @@
       const filtered = address.search !== "";
       if (args.quantity) address.searchParams.set("quantity", String(args.quantity));
       else if (filtered && /^[1-8]$/.test(current.searchParams.get("quantity") || "")) address.searchParams.set("quantity", current.searchParams.get("quantity"));
-      const deadline = Date.now() + 52000;
       const REDISCOVER = "The tab now shows a new page: list its WebMCP tools again before calling another tool; earlier tool_refs no longer work.";
-      // Vivid Seats' bot protection answers the panel's listings request with an error until the browser has had user
-      // input, and the panel does not ask again; a person moves the mouse and reloads, sometimes more than once. The tool
-      // does the same through the browser's input pipeline. Its script reports the input in the background and updates
-      // the bm_s cookie, and a reload before that is still refused, so each reload waits for the cookie to settle and at
-      // least settle_ms, which grows with each attempt.
-      const sensorCookie = () => js(path => location.origin === "https://www.vividseats.com" && location.pathname.replace(/\/$/, "") === path ? (/(?:^|;\s*)bm_s=([^;]*)/.exec(document.cookie) || [])[1] ?? null : null, { arg: targetPath }).catch(() => null);
-      const moveMouse = async (settle_ms = 0) => {
-        if (signal?.aborted) return;
-        const before = await sensorCookie(), start = Date.now();
-        for (const [x, y] of [[420, 360], [560, 430], [700, 520], [820, 600], [640, 480], [500, 400], [600, 450]]) {
-          if (signal?.aborted) return;
-          await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }).catch(() => {});
-          await waitMs(150);
-        }
-        if (!settle_ms || signal?.aborted) return;
-        const until = Math.min(start + settle_ms + 6000, deadline - 12000);
-        let last = await sensorCookie(), since = Date.now();
-        while (!signal?.aborted && Date.now() < until) {
-          await waitMs(250);
-          if (signal?.aborted) return;
-          const now = await sensorCookie();
-          if (now !== last) { last = now; since = Date.now(); }
-          else if (last !== before && Date.now() - since >= 1000 && Date.now() - start >= settle_ms) break;
-        }
-      };
       // A marker in the current document tells the new document apart from it, even when the tab already shows the event.
       const open = async () => {
         if (signal?.aborted) return false;
@@ -478,31 +489,21 @@
         const previous = await mark().catch(mark).catch(() => null);
         if (!previous || signal?.aborted) return false;
         try { await gotoUrl(address.href); } catch { return false; }
-        const until = Math.min(Date.now() + 20000, deadline - 8000);
+        const until = Date.now() + 20000;
         let loaded = false;
         while (!loaded && !signal?.aborted && Date.now() < until) {
           await waitMs(300);
           if (signal?.aborted) return false;
           loaded = await js(m => window.__vslOpened !== m && document.readyState !== "loading", { arg: previous }).catch(() => false);
         }
-        if (loaded && await js(path => location.origin === "https://www.vividseats.com" && location.pathname.replace(/\/$/, "") === path, { arg: targetPath }).catch(() => false)) await moveMouse();
         return loaded;
       };
       if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled before navigating.");
-      let loaded = await open();
-      if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled.", [REDISCOVER]);
-      let out = loaded ? await read(Math.max(1000, Math.min(12000, deadline - Date.now()))) : emptyEnvelope("not_ready", "The event navigation has not completed.");
-      let reloads = 0;
-      while (!filtered && !signal?.aborted && out.results.state === "error" && Date.now() + 15000 < deadline) {
-        reloads++;
-        await moveMouse(1000 + 2000 * reloads);
-        if (signal?.aborted) break;
-        loaded = await open();
-        if (signal?.aborted) break;
-        out = loaded ? await read(Math.max(1000, Math.min(10000, deadline - Date.now()))) : emptyEnvelope("not_ready", "The event navigation has not completed.");
-      }
+      const loaded = await open();
       if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled.", [REDISCOVER]);
       if (!loaded) return emptyEnvelope("not_ready", "The event navigation has not completed.", ["Check the current page and rediscover its tools."]);
+      const out = await read();
+      if (signal?.aborted) return emptyEnvelope("canceled", "Opening the event page was canceled.", [REDISCOVER]);
       const shown = await currentUrl();
       if (!shown) return emptyEnvelope("not_ready", "The destination could not be confirmed.", [REDISCOVER]);
       const shownPath = shown.pathname.replace(/\/$/, "");
@@ -511,7 +512,6 @@
         return emptyEnvelope("not_found", "The requested event page did not open" + detail + ". Find the event again with search_events.", [REDISCOVER]);
       }
       out.next_steps = [REDISCOVER, ...out.next_steps];
-      if (reloads) out.warnings.push("The listings panel returned an error; the tool reloaded it " + reloads + " time(s).");
       if ((out.status === "ok" || out.status === "no_listings") && args.quantity && (out.view.quantity !== args.quantity || out.page.quantity_prompt)) {
         const message = "The page has not applied the requested quantity of " + args.quantity + ". Use set_ticket_quantity before reading prices.";
         return { ...emptyEnvelope("not_ready", message, [REDISCOVER, message]), page: out.page, view: out.view };

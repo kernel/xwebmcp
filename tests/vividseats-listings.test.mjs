@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { validate } from "./google-flights-dom.mjs";
-import { EVENT_PATH, VividPage, listing, invoke, tool } from "./vividseats-listings-page.mjs";
+import { EVENT_PATH, Node, VividPage, listing, invoke, tool } from "./vividseats-listings-page.mjs";
 
 const registry = JSON.parse(readFileSync(new URL("../registry.json", import.meta.url), "utf8"));
 const READ = "list_listings";
@@ -126,6 +126,63 @@ test("set_listing_sort chooses the page's sort entry, closes the menu and reads 
   assert.deepEqual(p.presses, ["sort highest-price", "sort lowest-price"]);
 });
 
+for (const [name, query, input] of [
+  ["set_ticket_quantity", "quantity=1", { quantity: 2 }],
+  ["set_listing_sort", "quantity=2", { sort: "highest_price" }],
+  ["set_listing_filters", "quantity=2", { deal_score_min: 9 }],
+]) {
+  test(name + " withholds quotes when the controls update but the panel still shows the old rows", async () => {
+    const p = page({ query });
+    const stale = p.shown();
+    p.shown = () => stale;
+    const out = await invoke(p, name, { ...input, limit: 1 });
+    assert.equal(out.status, "unconfirmed");
+    assert.equal(out.clicked, true);
+    assert.deepEqual(out.listings, []);
+    assert.equal(out.results.returned_rows, 0);
+    assert.ok(!out.available_actions.some(a => a.tool === "prepare_ticket_selection" && a.enabled));
+
+    const again = await invoke(p, READ);
+    assert.equal(again.status, "not_ready");
+    assert.deepEqual(again.listings, []);
+  });
+}
+
+test("an unchanged one-row panel cannot confirm a new sort", async () => {
+  const p = page({ query: "quantity=2", listings: [LISTINGS[0]] });
+  const out = await invoke(p, "set_listing_sort", { sort: "highest_price" });
+  assert.equal(out.status, "unconfirmed");
+  assert.deepEqual(out.listings, []);
+});
+
+test("the same listing can confirm quantity when its displayed ticket count changes", async () => {
+  const p = page({ query: "quantity=1", listings: [listing("VB1", "Balcony", "A", 177, { splits: [1] })] });
+  p.change = () => { p.listings[0].splits = [2]; p.render(); };
+  const out = await invoke(p, "set_ticket_quantity", { quantity: 2 });
+  assert.equal(out.status, "changed");
+  assert.equal(out.listings[0].tickets_text, "2 tickets");
+});
+
+test("a stale visible score on an otherwise unreadable row still contradicts a minimum", async () => {
+  const p = page({ query: "quantity=2", listings: [
+    listing("bad id!", "Balcony", "A", 177, { deal: 7.6 }), LISTINGS[2]
+  ] });
+  const stale = p.shown();
+  p.shown = () => stale;
+  const out = await invoke(p, "set_listing_filters", { deal_score_min: 9 });
+  assert.equal(out.status, "unconfirmed");
+  assert.deepEqual(out.listings, []);
+});
+
+test("a different count cannot confirm highest-price order while a cheaper row still leads", async () => {
+  const p = page({ query: "quantity=2" });
+  const stale = p.shown();
+  p.shown = () => p.params.has("sort") ? stale.slice(1) : stale;
+  const out = await invoke(p, "set_listing_sort", { sort: "highest_price", limit: 1 });
+  assert.equal(out.status, "unconfirmed");
+  assert.deepEqual(out.listings, []);
+});
+
 test("actions other than set_ticket_quantity refuse while the 'How many tickets?' prompt is open", async () => {
   for (const [name, input] of [["set_listing_sort", { sort: "deal_score" }], ["set_listing_filters", { deal_score_min: 8 }], ["show_more_listings", {}]]) {
     const p = page();
@@ -196,6 +253,20 @@ test("non-USD page currency and marked foreign dollars cannot be quoted as USD",
   second.querySelector('[data-testid="listing-price"]').children[1].text = "CA$178";
   const usd = await invoke(mixed, READ);
   assert.deepEqual(ids(usd), [["VB3", 277]]);
+});
+
+test("preparation requires the displayed price to agree with the row metadata", async () => {
+  const p = page({ query: "quantity=2", listings: [listing("VB1", "Balcony", "A", 177, { displayedPrice: 185 })] });
+  const row = p.document.querySelector("[data-listingid]");
+  const out = await invoke(p, READ);
+  assert.deepEqual(out.listings, []);
+  assert.equal(out.results.skipped_rows, 1);
+  assert.equal(out.available_actions.find(a => a.tool === "prepare_ticket_selection").input, null);
+
+  row.setAttribute("data-price", "$185.00");
+  const matched = await invoke(p, READ);
+  assert.equal(matched.listings[0].price_text, "$185");
+  assert.equal(matched.available_actions.find(a => a.tool === "prepare_ticket_selection").input.expected_all_in_price_per_ticket, 185);
 });
 
 test("an 8+ filter only offers exact-eight preparation for a row that shows that split", async () => {
@@ -357,11 +428,11 @@ test("open_event_listings reports an unknown event, the panel's error and malfor
   assert.deepEqual([missing.page, missing.price_group_id, missing.available_actions], [null, null, []]);
   assert.match(missing.message, /\/404.*search_events/);
   assert.match(missing.next_steps[0], /list its WebMCP tools again/);
-  // A panel that stays in its error after the tool's mouse input and two reloads.
   const stuck = page({ path: "/", error: true });
   const blocked = await invoke(stuck, OPEN, { event: EVENT_URL, quantity: 2 });
   assert.equal(blocked.status, "not_ready");
-  assert.ok(stuck.navigations.length >= 3);
+  assert.deepEqual(stuck.navigations, [EVENT_PATH + "?quantity=2"]);
+  assert.deepEqual(blocked.listings, []);
   assert.match(blocked.message, /Reload the current page/);
   assert.match(blocked.next_steps[0], /list its WebMCP tools again/);
   const p = page({ path: "/" });
@@ -386,7 +457,6 @@ test("open_event_listings accepts a trailing slash, honors cancellation and surv
   const canceled = await invoke(idle, OPEN, { event: EVENT_URL, quantity: 2 }, { signal: ac.signal });
   assert.equal(canceled.status, "canceled");
   assert.equal(idle.navigations, undefined);
-  assert.equal(idle.mouseInput, 0);
 
   const mid = page({ path: "/" });
   mid.failJsOnce = true;
@@ -560,21 +630,41 @@ test("available_actions reflects absent controls and loading state, and hidden z
   assert.equal(loadOut.available_actions.find(a => a.tool === "set_ticket_quantity").enabled, false);
 });
 
-test("open_event_listings gets past the panel's bot-protection error the way a person does: mouse input, then a reload", async () => {
-  const p = page({ path: "/", gated: 1 });
-  const out = await invoke(p, OPEN, { event: EVENT_URL, quantity: 2, limit: 3 });
-  assert.equal(out.status, "ok");
-  assert.deepEqual(p.navigations, [EVENT_PATH + "?quantity=2", EVENT_PATH + "?quantity=2"]);
-  assert.ok(p.mouseInput > 0);
-  assert.deepEqual(ids(out), p.visible().slice(0, 3));
-  assert.ok(out.warnings.some(w => /reloaded it 1 time/.test(w)));
-  const twice = page({ path: "/", gated: 2 });
-  const second = await invoke(twice, OPEN, { event: EVENT_URL, quantity: 2 });
-  assert.equal(second.status, "ok");
-  assert.equal(twice.navigations.length, 3);
-  // Once the browser has had input, the page loads its listings at once.
-  const again = await invoke(p, OPEN, { event: EVENT_URL, quantity: 3 });
-  assert.equal(again.status, "ok");
-  assert.equal(p.navigations.length, 3);
-  assert.equal(again.warnings.some(w => /reloaded/.test(w)), false);
+test("hidden and disabled controls offer only usable actions", async () => {
+  const p = page({ query: "quantity=2" });
+  p.document.querySelector('[data-testid="listing-sort-label"]').hidden = true;
+  p.document.querySelector('[data-testid="show-quantity-filter-button"]').setAttribute("disabled", "");
+  p.document.querySelector('[data-testid="show-price-filter-button"]').hidden = true;
+  p.document.querySelector('[data-testid="show-type-filter-button"]').setAttribute("aria-disabled", "true");
+  const out = await invoke(p, READ);
+  const action = name => out.available_actions.find(a => a.tool === name);
+  assert.equal(action("set_listing_sort").enabled, false);
+  assert.equal(action("set_ticket_quantity").enabled, false);
+  assert.deepEqual(action("set_listing_filters").choices.deal_score_min, []);
+  assert.deepEqual(action("set_listing_filters").choices.perks, []);
+  assert.deepEqual(action("set_listing_filters").input, { zones: ["200 Level - Corner"] });
+});
+
+test("the quantity prompt offers only its visible, enabled choices", async () => {
+  const p = page();
+  const buttons = p.dialog.querySelectorAll("button");
+  for (const b of buttons) b.hidden = b.textContent !== "3";
+  const action = out => out.available_actions.find(a => a.tool === "set_ticket_quantity");
+  const offered = action(await invoke(p, READ));
+  assert.deepEqual(offered.choices.quantity, [3]);
+  assert.deepEqual(offered.input, { quantity: 3 });
+  buttons.find(b => b.textContent === "3").setAttribute("disabled", "");
+  assert.equal(action(await invoke(p, READ)).enabled, false);
+});
+
+test("a hidden duplicate does not mask the visible sort control", async () => {
+  const p = page({ query: "quantity=2" });
+  const duplicate = new Node("button", { attrs: { "data-testid": "listing-sort-label" }, text: "Hidden", hidden: true });
+  p.controls.append(duplicate);
+  const read = await invoke(p, READ);
+  assert.equal(read.view.sort_label, "Lowest Price");
+  assert.equal(read.available_actions.find(a => a.tool === "set_listing_sort").enabled, true);
+  const sorted = await invoke(p, "set_listing_sort", { sort: "highest_price" });
+  assert.equal(sorted.status, "changed");
+  assert.deepEqual(p.presses, ["sort highest-price"]);
 });
