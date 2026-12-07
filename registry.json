@@ -1906,7 +1906,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Nearby screenings on one showing day. Sold-out status, incomplete display times, calendar failures and date matching have changed and await live verification.",
+      "notes": "Nearby screenings on one showing day. Theater pagination, unreadable records, sold-out status, incomplete display times, calendar failures and date matching await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1920,7 +1920,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "One theater's showtimes, paged by movie. Theater identity, sold-out status, incomplete display times, calendar failures and pagination await live verification.",
+      "notes": "One theater's showtimes, paged by movie. Movie links, theater identity, sold-out status, incomplete display times, calendar failures and pagination await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {

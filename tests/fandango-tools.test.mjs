@@ -407,7 +407,7 @@ test("get_movie_showtimes without a date takes the site's day from its calendar 
   assert.deepEqual([r.date, r.total_theaters, r.truncated, r.theaters.length], ["2026-10-02", 2, true, 1]);
 });
 
-test("get_movie_showtimes separates empty dates, unknown movies or ZIPs, extra pages and date mismatches", async () => {
+test("get_movie_showtimes separates empty dates, unknown movies or ZIPs and date mismatches", async () => {
   const empty = { hasShowtimes: false, error: "unable to retrieve movie showtimes", theaterShowtimes: { theaters: [] } };
   let r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/theaterShowtimeGroupings/") ? { status: 200, body: empty } : null) }).run({ movie_id: "100001", zip: "60601", date: "2027-06-01" });
   assert.deepEqual([r.status, r.date, r.available_dates], ["no_showtimes", "2027-06-01", ["2026-10-02", "2026-10-03", "2026-10-04"]]);
@@ -416,10 +416,6 @@ test("get_movie_showtimes separates empty dates, unknown movies or ZIPs, extra p
   assert.deepEqual([r.status, r.error_kind], ["error", "not_found"]);
   r = await harness("get_movie_showtimes", { route: unknown }).run({ movie_id: "999999999", zip: "60601" });
   assert.deepEqual([r.status, r.error_kind], ["error", "not_found"]);
-  const paged = GROUPINGS(); paged.theaterShowtimes.paginated = { totalPages: 3 };
-  r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/theaterShowtimeGroupings/") ? { status: 200, body: paged } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
-  assert.equal(r.status, "ok");
-  assert.match(r.warnings[0], /3 pages/);
   const shifted = GROUPINGS(); shifted.theaterShowtimes.date = "2026-10-09";
   r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/theaterShowtimeGroupings/") ? { status: 200, body: shifted } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
   assert.deepEqual([r.status, r.error_kind], ["error", "site_error"]);
@@ -638,6 +634,16 @@ test("theater showtimes reject a mismatched venue ID or venue URL", async () => 
 });
 
 for (const name of ["get_movie_showtimes", "get_theater_showtimes"]) {
+  test(`${name}: a calendar block survives a showtimes connection failure`, async () => {
+    for (const [status, expected] of [[403, "challenge"], [429, "rate_limited"]]) {
+      const h = harness(name, { route: path => {
+        if (path.includes("Calendar")) return { status };
+        throw new TypeError("connection reset");
+      } });
+      assert.equal((await h.run(VALID[name])).error_kind, expected);
+    }
+  });
+
   test(`${name}: a disconnected optional calendar preserves the screenings`, async () => {
     const h = harness(name, { route: path => {
       if (path.includes("Calendar")) throw new TypeError("connection reset");
@@ -703,5 +709,47 @@ test("theater movie pagination reaches the last movie beyond the maximum page si
   assert.deepEqual([first.total_movies, first.movies.length, first.offset, first.next_offset], [61, 60, 0, 60]);
   const last = await h.run({ ...VALID.get_theater_showtimes, offset: first.next_offset });
   assert.deepEqual([last.movies.map(m => m.movie_id), last.next_offset, last.truncated], [["100160"], null, true]);
+  assert.equal(last.movies[0].url, null, "the supplied URL belongs to another movie");
   assert.equal((await h.run({ ...VALID.get_theater_showtimes, offset: 61 })).error_kind, "invalid_input");
+});
+
+test("movie showtimes distinguish unreadable theaters from a day without screenings", async () => {
+  const resultFor = theaters => {
+    const data = GROUPINGS();
+    data.theaterShowtimes.theaters = theaters;
+    return harness("get_movie_showtimes", { route: path => path.includes("Groupings") && { status: 200, body: data } }).run(VALID.get_movie_showtimes);
+  };
+  const empty = groupingTheater("EMPTY", "Empty Cinema", { variants: [] });
+  assert.equal((await resultFor([empty])).status, "no_showtimes");
+  const unreadable = groupingTheater("BROKE", "Unreadable Cinema", { theaterPageUrl: null });
+  assert.equal((await resultFor([empty, unreadable])).error_kind, "site_error");
+  const partial = await resultFor([groupingTheater("VALID", "Readable Cinema"), unreadable]);
+  assert.deepEqual(partial.theaters.map(t => t.theater_id), ["VALID"]);
+  assert.equal(partial.truncated, true);
+  assert.match(partial.warnings[0], /omitted/);
+});
+
+test("movie showtimes exhaust local offsets and then continue on the next site page", async () => {
+  const h = harness("get_movie_showtimes", { route: path => {
+    if (!path.includes("Groupings")) return;
+    const data = GROUPINGS();
+    data.theaterShowtimes.paginated.totalPages = 2;
+    if (new URL(path, HOME).searchParams.get("page") === "2") {
+      data.theaterShowtimes.theaters = [groupingTheater("FFFFF", "Far Cinema")];
+    }
+    return { status: 200, body: data };
+  } });
+  const input = { ...VALID.get_movie_showtimes, limit: 1 };
+  assert.equal((await h.run({ ...input, page: 0 })).error_kind, "invalid_input");
+  assert.equal(h.calls.fetches.length, 0);
+  const first = await h.run(input);
+  assert.match(first.warnings[0], /2 pages/);
+  assert.deepEqual([first.page, first.next_offset, first.next_page], [1, 1, null]);
+  const rest = await h.run({ ...input, offset: first.next_offset });
+  assert.deepEqual([rest.next_offset, rest.next_page, rest.truncated], [null, 2, true]);
+  const fullPage = await h.run({ ...input, limit: 40 });
+  assert.deepEqual([fullPage.truncated, fullPage.next_page], [true, 2]);
+  const last = await h.run({ ...input, page: rest.next_page });
+  assert.deepEqual([last.page, last.theaters.map(t => t.theater_id), last.next_offset, last.next_page], [2, ["FFFFF"], null, null]);
+  assert.equal((await h.run({ ...input, page: 3 })).error_kind, "invalid_input");
 });

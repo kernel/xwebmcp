@@ -149,19 +149,18 @@
       return { status: res.status, body: body && typeof body === "object" ? body : null };
     };
 
-    const optionalCalendar = async path => {
-      try {
-        return await api(path);
-      } catch (error) {
-        if (context.signal?.aborted) throw error;
-        return null;
-      }
-    };
-
     const blocked = response => {
       if (response?.status === 429) return fail("rate_limited", "Fandango returned HTTP 429; wait a few minutes before trying again.");
       if (response?.status === 403) return fail("challenge", "Fandango refused the request (HTTP 403), which usually means bot protection; wait or use another browser session.");
       return null;
+    };
+    const readShowtimesAndCalendar = async (showtimesPath, calendarPath) => {
+      const [shows, calendar] = await Promise.allSettled([api(showtimesPath), api(calendarPath)]);
+      if (context.signal?.aborted) throw context.signal.reason;
+      const stop = blocked(shows.value) || blocked(calendar.value);
+      if (stop) return { error: stop };
+      if (shows.status === "rejected") throw shows.reason;
+      return { shows: shows.value, calendar: calendar.value };
     };
     const text = v => typeof v === "string" && v.trim() ? v.trim() : null;
     const pathOf = (link, suffix) => {
@@ -197,9 +196,8 @@
       if (window.location.origin !== ORIGIN) return fail("wrong_page", "Open any https://www.fandango.com page first; this tool calls the site's showtimes from that page.");
       if (window.location.pathname === "/region-error") return fail("region_blocked", "This tab is on Fandango's /region-error page: the site is US-only and did not accept this browser's network location. Use a US network location and reload.");
       const showtimesPath = "/napi/theaterMovieShowtimes/" + theaterId + "?chainCode=&" + (input.date ? "startDate=" + input.date + "&" : "") + "isdesktop=true&partnerRestrictedTicketing=";
-      const [shows, calendar] = await Promise.all([api(showtimesPath), optionalCalendar("/napi/theaterCalendar/" + theaterId)]);
-      const stop = blocked(shows) || blocked(calendar);
-      if (stop) return stop;
+      const { shows, calendar, error } = await readShowtimesAndCalendar(showtimesPath, "/napi/theaterCalendar/" + theaterId);
+      if (error) return error;
       if (shows.status >= 400 || !shows.body) return fail("site_error", "Fandango's showtimes returned HTTP " + shows.status + (shows.body ? " with an unexpected response shape." : " with a non-JSON body."));
       const vm = shows.body.viewModel;
       if (!vm) {
@@ -235,11 +233,11 @@
       }
 
       const movies = vm.movies.flatMap(m => {
-        const id = Number.isInteger(m?.id) && m.id > 0 ? String(m.id) : null;
+        const id = Number.isInteger(m?.id) && m.id > 0 && m.id <= 999999999 ? String(m.id) : null;
         if (!id || !text(m.title)) return [];
         const screenings = readScreenings(m.variants);
         if (!screenings.length) return [];
-        const moviePath = pathOf(m.mopURI, /\/movie-overview\/?$/);
+        const moviePath = pathOf(m.mopURI, new RegExp("-" + id + "/movie-overview/?$"));
         return [{
           movie_id: id, title: text(m.title), rating: text(m.rating),
           runtime_minutes: Number.isInteger(m.runtime) && m.runtime > 0 ? m.runtime : null,
