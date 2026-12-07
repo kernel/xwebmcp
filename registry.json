@@ -74,12 +74,9 @@
         "https://aa.com/*",
         "https://*.aa.com/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-05",
-      "notes": "Independent live QA by american-qa (herdr, 2026-10-05; final source fingerprint dc124178; signed-in AAdvantage member; CVG-DFW round trip and DFW-LAX one-way, 1 adult, Main; user-authorized KTN issuing country set per trip only; every reversible change restored; nothing purchased, Pay now/Hold never pressed). PASS: page types for home through review_and_pay, signed-in state, navigation_pending right after scheduled navigations (returns immediately rather than waiting on a dying document), no false site_error on seat pages. Unverified: session_timeout extend path in QA (observed by author).",
-      "provenance": {
-        "qa_agent": "herdr:american-qa:01a10c3b-a1b0-7010-9d86-eeac85b08610"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Outbound award results guide callers to get_fare_options and prepare_itinerary. Covered by local cash and award fixtures. The updated page guidance awaits independent QA."
     },
     {
       "domain": "aa.com",

@@ -55,7 +55,11 @@
     const until = Date.now() + wait * 1000;
     // American's step apps render after the document loads; also wait for the step's own content.
     const keyContent = { results_departing: "app-slice-details", results_returning: "app-slice-details", trip_summary: "#continue-btn, #continue-as-guest-btn", passengers: "app-passenger-page app-trip-total", trip_extras: "app-cost-summary", seats: "app-seat-map", review_and_pay: "app-cost-summary-tall" };
-    const contentMissing = () => { const sel = keyContent[typeOf()]; return !!sel && !document.querySelector(sel); };
+    const hasAwardRows = () => [...document.querySelectorAll(".flight-row")].some(e => visible(e) && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true));
+    const contentMissing = () => {
+      const pageType = typeOf(), sel = keyContent[pageType];
+      return !!sel && !document.querySelector(sel) && !(pageType === "results_departing" && hasAwardRows());
+    };
     const pendingNow = () => ((p) => !!p && p.from === location.href && Date.now() - p.at < 30000)(globalThis.__xwebmcpAaPendingNavigation);
     // Never wait on a document that is about to be replaced: a page tool cannot outlive it.
     while (wait && !pendingNow() && Date.now() < until && (loadingNow() || contentMissing())) await sleep(500);
@@ -80,9 +84,10 @@
     const amounts = (re) => { const m = re.exec(pageText); return m ? Number(m[1].replace(/,/g, "")) : null; };
     const total = amounts(/Total amount due[^$]{0,40}\$([\d,]+\.\d{2})/) ?? amounts(/Your trip total\s*\$([\d,]+\.\d{2})/) ?? amounts(/Total \$([\d,]+\.\d{2}) \(all passengers\)/);
     const pageType = typeOf();
+    const award = pageType === "results_departing" && hasAwardRows();
     const toolsByPage = {
       home: ["search_flights", "login"],
-      results_departing: ["list_flight_results", "select_fare", "select_fare_option", "search_flights"],
+      results_departing: award ? ["get_fare_options", "prepare_itinerary", "search_flights"] : ["list_flight_results", "select_fare", "select_fare_option", "search_flights"],
       results_returning: ["list_flight_results", "select_fare", "select_fare_option"],
       trip_summary: ["get_trip_summary", "get_checkout_step", "continue_checkout"],
       passengers: ["get_checkout_step", "get_trip_summary", "continue_checkout"],
@@ -94,7 +99,7 @@
     };
     const steps = {
       home: "Call search_flights to search, or login to sign in.",
-      results_departing: "Call list_flight_results, then select_fare for a row and fare group, then select_fare_option.",
+      results_departing: award ? "Call get_fare_options, then prepare_itinerary with the returned option_id to preview an award fare." : "Call list_flight_results, then select_fare for a row and fare group, then select_fare_option.",
       results_returning: "Return flights: call list_flight_results, select_fare and select_fare_option for the return.",
       trip_summary: "Call get_trip_summary to confirm flights, fare, taxes and total with the user, then continue_checkout to reach Passengers.",
       passengers: "Call get_checkout_step: missing required traveler fields must be completed by the user. Then continue_checkout.",

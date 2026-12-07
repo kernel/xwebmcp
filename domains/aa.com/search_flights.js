@@ -267,9 +267,27 @@
             .filter(visible)
             .map((e) => e.textContent.trim())
             .filter(Boolean);
-          const count = document
-            .querySelector(".result-count")
-            ?.textContent?.match(/([\d,]+)\s+results?/i);
+          if (location.origin !== "https://www.aa.com" || location.pathname !== "/booking/choose-flights/1")
+            return { kind: "waiting", errors };
+          // @xwebmcp-inline lib/aa-results-state.js
+          const aaResultsState = (visible) => {
+            const loading = (root) => {
+              const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
+              for (const marker of markers) {
+                if (!visible(marker)) continue;
+                const { width, height } = marker.getBoundingClientRect();
+                if (width > 0 && height > 0) return true;
+              }
+              return [...root.querySelectorAll("*")].some(e => e.shadowRoot && loading(e.shadowRoot));
+            };
+            if (document.readyState !== "complete" || loading(document)) return { loading: true };
+            const count = [...document.querySelectorAll(".result-count")].find(visible);
+            return { loading: false, count };
+          };
+          // @xwebmcp-end
+          const state = aaResultsState(visible);
+          if (state.loading) return { kind: "waiting" };
+          const count = state.count?.textContent?.match(/([\d,]+)\s+results?/i);
           if (count) {
             const total = Number(count[1].replaceAll(",", ""));
             if (total === 0) return { kind: "no_results", total };
@@ -465,9 +483,8 @@
                 ].filter(visible);
                 const flights = [];
                 for (const [index, row] of rows.entries()) {
-                  const buttons = [...row.querySelectorAll("button.btn-flight")];
-                  const offered = buttons.filter(b => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
-                  if (buttons.length && !offered.length) continue;
+                  const offered = [...row.querySelectorAll("button.btn-flight")].filter(b => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+                  if (!offered.length) continue;
                   const get = (sel) => text(row.querySelector(sel));
                   const numbers = [
                     ...row.querySelectorAll(".flight-number"),
@@ -506,11 +523,12 @@
                       : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
                   const prices = offered
                     .map((b) => {
-                      const raw = text(b.querySelector(".per-pax-amount"));
+                      const displayed = selector => text([...b.querySelectorAll(selector)].find(visible));
+                      const raw = displayed(".per-pax-amount");
                       if (!raw) return null;
                       if (expected.pay_with === "miles") {
                         const match = raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i);
-                        const addon = text(b.querySelector('.per-pax-addon')).match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
+                        const addon = displayed(".per-pax-addon").match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
                         const label = text(b.querySelector('.hidden-product-type'));
                         const detail = text(b.querySelector('.trip-type'));
                         const basis = /Round trip/i.test(detail) ? "roundTrip" : /One way/i.test(detail) ? "oneWay" : null;

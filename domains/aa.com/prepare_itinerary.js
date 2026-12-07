@@ -107,6 +107,22 @@
     "annotations": {"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true}
   },
   "execute": async (input, context) => {
+    // @xwebmcp-inline lib/aa-results-state.js
+    const aaResultsState = (visible) => {
+      const loading = (root) => {
+        const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
+        for (const marker of markers) {
+          if (!visible(marker)) continue;
+          const { width, height } = marker.getBoundingClientRect();
+          if (width > 0 && height > 0) return true;
+        }
+        return [...root.querySelectorAll("*")].some(e => e.shadowRoot && loading(e.shadowRoot));
+      };
+      if (document.readyState !== "complete" || loading(document)) return { loading: true };
+      const count = [...document.querySelectorAll(".result-count")].find(visible);
+      return { loading: false, count };
+    };
+    // @xwebmcp-end
     // @xwebmcp-inline lib/aa-choose-flights.js
     // American's outbound choose-flights page model shared by get_fare_options and prepare_itinerary: the page
     // checks, the displayed cash and award amounts, and the enabled fares of up to 100 available flights. Reading never clicks.
@@ -137,17 +153,9 @@
     };
     const aaReadOptions = () => {
       const visible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
-      const loading = (root) => {
-        const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
-        for (const marker of markers) {
-          if (!visible(marker)) continue;
-          const { width, height } = marker.getBoundingClientRect();
-          if (width > 0 && height > 0) return true;
-        }
-        return [...root.querySelectorAll("*")].some(e => e.shadowRoot && loading(e.shadowRoot));
-      };
-      if (loading(document)) return { failure: aaFail("loading", "American is updating the results. Wait for the page to finish loading before reading fares.") };
-      const count = aaText(document.querySelector(".result-count")).match(/^([\d,]+)\s+results?$/i);
+      const state = aaResultsState(visible);
+      if (state.loading) return { failure: aaFail("loading", "American is updating the results. Wait for the page to finish loading before reading fares.") };
+      const count = aaText(state.count).match(/^([\d,]+)\s+results?$/i);
       if (!count) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
       if (Number(count[1].replaceAll(",", "")) === 0) return { failure: aaFail("no_results", "The site explicitly reports zero flight results.") };
       const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')];
@@ -189,13 +197,14 @@
         if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || duration_minutes < 1 || duration_minutes > 10000) throw Error("Incomplete flight row");
         for (const [fare_index, button] of buttons) {
           const fare_label = aaText(button.querySelector(award ? ".hidden-product-type" : ".hidden-product-group"));
-          const raw = aaText(button.querySelector(".per-pax-amount"));
+          const displayed = selector => aaText([...button.querySelectorAll(selector)].find(visible));
+          const raw = displayed(".per-pax-amount");
           if (!raw) continue;
           const basisText = aaText(button.querySelector(award ? ".trip-type" : ".a11y-drawer-button-text"));
           const trip_type = /Round trip/i.test(basisText) ? "round_trip" : /One way/i.test(basisText) ? "one_way" : null;
           if (!fare_label || fare_label.length > 80 || !trip_type || (!award && !/per person/i.test(basisText))) throw Error("Unrecognized fare basis");
           const parsed = aaAmount(raw, award);
-          const addon = award ? aaText(button.querySelector(".per-pax-addon")).match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u) : null;
+          const addon = award ? displayed(".per-pax-addon").match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u) : null;
           if (award && !addon) throw Error("Missing award taxes");
           const tax_amount = addon ? Number(addon[2].replaceAll(",", "")) : null;
           if (tax_amount !== null && (!Number.isFinite(tax_amount) || tax_amount > 100000000)) throw Error("Invalid award taxes");
