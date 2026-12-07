@@ -256,9 +256,9 @@ test("network failures, challenges and aborts are explicit, with no automatic re
     await failure(name, valid, "rate_limited", { status: 429 }, 1);
     const refused = await failure(name, valid, "challenge", { status: 403 }, 1);
     if (name === "get_availability" || name === "prepare_reservation") {
-      const pattern = /open https:\/\/www\.opentable\.com\/restaurant\/profile\/\d+\?dateTime=.*&covers=\d+ and read its booking widget without selecting a time\./;
-      assert.match(refused.result.error_message, pattern, name + " points at the restaurant's page");
-      const maxInput = { ...query, restaurant_id: 2147483647, party_size: 20 };
+      const widgetLink = /open (\S+) and read its booking widget without selecting a time\./;
+      assert.equal(refused.result.error_message.match(widgetLink)?.[1], origin + "/restaurant/profile/555?dateTime=2099-10-10T19%3A00%3A00&covers=2", name + " profile refusal");
+      const maxInput = { restaurant_id: 2147483647, date: "2099-12-31", time: "21:45", party_size: 20 };
       const gqlRefused = await failure(name, maxInput, "challenge", {
         respond: path => {
           if (path.startsWith("/restaurant/profile/")) return { status: 200, ok: true, text: async () => html({ restaurantProfile: { restaurant: { restaurantId: 2147483647, name: "Fabricated Bistro" }, availabilityToken: "PRIVATE-TOKEN" } }) };
@@ -266,7 +266,7 @@ test("network failures, challenges and aborts are explicit, with no automatic re
           return { status: 403, ok: false, text: async () => "<title>Access Denied</title>" };
         }
       }, 3);
-      assert.match(gqlRefused.result.error_message, pattern, name + " points at the restaurant's page on availability query refusal");
+      assert.equal(gqlRefused.result.error_message.match(widgetLink)?.[1], origin + "/restaurant/profile/2147483647?dateTime=2099-12-31T21%3A45%3A00&covers=20", name + " availability query refusal");
     }
     await failure(name, valid, "site_error", { respond: () => { throw new Error("https://secret.example/PRIVATE"); } }, 1);
     const signal = { aborted: false };
