@@ -196,10 +196,13 @@
           remaining_rows = rows.length - row_index;
           break;
         }
-        const buttons = [...row.querySelectorAll("button.btn-flight").entries()].filter(([, b]) => aaVisible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+        const displayed = (button, selector) => aaText([...button.querySelectorAll(selector)].find(aaVisible));
+        const buttons = [...row.querySelectorAll("button.btn-flight").entries()]
+          .filter(([, b]) => aaVisible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true")
+          .map(([fare_index, button]) => ({ fare_index, button, raw: displayed(button, ".per-pax-amount") }))
+          .filter(({ raw }) => raw);
         if (!buttons.length) continue;
         if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
-        const optionsBeforeRow = options.length;
         const get = (selector) => aaText(row.querySelector(selector));
         const origin = get(".origin .city-code"), destination = get(".destination .city-code");
         const flight_numbers = [...row.querySelectorAll(".flight-number")].map(aaText);
@@ -218,16 +221,13 @@
         const modes = [...row.querySelectorAll(".transportation-type")].map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
         const transport_types = award && !modes.length ? flight_numbers.map(() => "unknown") : modes;
         if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || duration_minutes < 1 || duration_minutes > 10000) throw Error("Incomplete flight row");
-        for (const [fare_index, button] of buttons) {
+        for (const { fare_index, button, raw } of buttons) {
           const fare_label = aaText(button.querySelector(award ? ".hidden-product-type" : ".hidden-product-group"));
-          const displayed = selector => aaText([...button.querySelectorAll(selector)].find(aaVisible));
-          const raw = displayed(".per-pax-amount");
-          if (!raw) continue;
           const basisText = aaText(button.querySelector(award ? ".trip-type" : ".a11y-drawer-button-text"));
           const trip_type = /Round trip/i.test(basisText) ? "round_trip" : /One way/i.test(basisText) ? "one_way" : null;
           if (!fare_label || fare_label.length > 80 || !trip_type || (!award && !/per person/i.test(basisText))) throw Error("Unrecognized fare basis");
           const parsed = aaAmount(raw, award);
-          const addon = award ? displayed(".per-pax-addon").match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u) : null;
+          const addon = award ? displayed(button, ".per-pax-addon").match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u) : null;
           if (award && !addon) throw Error("Missing award taxes");
           const tax_amount = addon ? Number(addon[2].replaceAll(",", "")) : null;
           if (tax_amount !== null && (!Number.isFinite(tax_amount) || tax_amount > 100000000)) throw Error("Invalid award taxes");
@@ -240,7 +240,7 @@
           };
           options.push({ key: JSON.stringify({ row_index, fare_index, ...option }), option });
         }
-        if (options.length > optionsBeforeRow) pricedRows++;
+        pricedRows++;
       }
       return { departure_date, award, selected: dates[0], options, remaining_rows };
     };

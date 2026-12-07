@@ -190,6 +190,7 @@ function searchHarness(award, { rows = [row({ award })], hasMilesControl = true 
     querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; },
     querySelectorAll(selector) {
       if (selector === ".result-count") return [node(`${rows.length} results`)];
+      if (selector === '#weeklyCarousel button.selected-slide[id^="carousel-"]') return [node("", {}, {}, { id: `carousel-${inputDate}` })];
       if (selector === rowSelector) return rows;
       if (selector.includes(rowSelector) && selector.includes(".per-pax-amount")) {
         return rows.flatMap(r => r.querySelectorAll("button.btn-flight").flatMap(b => b.querySelectorAll(".per-pax-amount")));
@@ -204,7 +205,7 @@ function searchHarness(award, { rows = [row({ award })], hasMilesControl = true 
     js: async (fn, options) => {
       const code = fn.toString();
       if (code.includes("const form =")) return true;
-      if (code.includes("const errors =")) return vm.runInNewContext(`(${code})(arg)`, { arg: options?.arg, document: resultsDocument, location });
+      if (options?.arg && Object.hasOwn(options.arg, "submitted")) return vm.runInNewContext(`(${code})(arg)`, { arg: options?.arg, document: resultsDocument, location });
       if (code.includes("const val =")) return { origin: input.origin, destination: input.destination, depart: `${inputDate.slice(5,7)}/${inputDate.slice(8,10)}/${inputDate.slice(0,4)}`, trip: "oneWay", miles: hasMilesControl ? paidWithMiles : undefined };
       if (code.includes("redeemMiles")) return vm.runInNewContext(`(${code})()`, {
         document: { querySelector: () => hasMilesControl ? { checked: paidWithMiles } : null }
@@ -467,12 +468,9 @@ test("award search waits for a visible award price even when cash markup exists"
     if (!ready && selector === ".flight-row") return [];
     return queryAll(selector);
   };
-  p.globals.waitForElement = async (_selector, opts) => {
-    if (opts.timeoutSec === 2) {
-      assert.equal(ready, false, "award results were already rendered");
-      ready = true;
-    }
-    return true;
+  p.globals.waitMs = async () => {
+    assert.equal(ready, false, "award results were already rendered");
+    ready = true;
   };
   assert.equal((await p.def.execute(p.input)).status, "ok");
   assert.ok(ready);
@@ -522,14 +520,11 @@ test("award results wait through navigation, hidden cash counts and visible load
     if (selector.includes(".per-pax-amount") && !current.priced) return [];
     return queryAll(selector);
   };
-  p.globals.waitForElement = async (_selector, opts) => {
-    if (opts.timeoutSec === 2) {
-      assert.ok(stage < stages.length - 1, "rendered award results should be ready");
-      const next = stages[++stage];
-      p.location.pathname = next.path ?? "/booking/choose-flights/1";
-      p.resultsDocument.readyState = next.readyState ?? "complete";
-    }
-    return true;
+  p.globals.waitMs = async () => {
+    assert.ok(stage < stages.length - 1, "rendered award results should be ready");
+    const next = stages[++stage];
+    p.location.pathname = next.path ?? "/booking/choose-flights/1";
+    p.resultsDocument.readyState = next.readyState ?? "complete";
   };
   const found = await p.def.execute(p.input);
   assert.equal(found.status, "ok");
@@ -588,4 +583,45 @@ test("listing and preparing use the visible selected date, not a hidden previous
   assert.deepEqual(prepared.option, listed.options[0]);
   p.selected.checkVisibility = () => false;
   assert.equal((await p.run("get_fare_options", {})).status, "site_changed");
+});
+
+for (const award of [false, true]) test(`reject ${award ? "award" : "cash"} fares without a matching selected departure date`, async () => {
+  for (const ids of [["carousel-2001-01-01"], [], ["requested", "carousel-2001-01-01"]]) {
+    const p = searchHarness(award);
+    const queryAll = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
+    p.resultsDocument.querySelectorAll = selector => selector.includes("button.selected-slide")
+      ? ids.map(id => node("", {}, {}, { id: id === "requested" ? `carousel-${p.input.departDate}` : id })) : queryAll(selector);
+    const out = await p.def.execute(p.input);
+    assert.equal(out.status, "error");
+    assert.match(out.message, /departure date/);
+    assert.equal(out.flights.length, 0);
+  }
+});
+
+test("search waits through informational notices but stops on a form error", async () => {
+  for (const isError of [false, true]) {
+    const p = searchHarness(true);
+    const queryAll = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
+    p.location.pathname = "/homePage.do";
+    p.resultsDocument.querySelectorAll = selector => p.location.pathname === "/homePage.do" && selector.includes("[role=alert]")
+      ? [node(isError ? "Our system is having trouble" : "Searching for flights…")] : queryAll(selector);
+    p.globals.waitMs = async () => { p.location.pathname = "/booking/choose-flights/1"; };
+    const out = await p.def.execute(p.input);
+    assert.equal(out.status, isError ? "error" : "ok");
+    assert.equal(p.clicks.filter(s => s.includes("type=submit")).length, 1);
+  }
+});
+
+for (const award of [false, true]) test(`an incompletely rendered unpriced row does not hide a valid ${award ? "award" : "cash"} fare`, async () => {
+  const empty = fare({ award, value: "" });
+  const incomplete = node("", {}, { "button.btn-flight": [empty] });
+  const p = page({ award, rows: [incomplete, row({ award })] });
+  const listed = await p.run("get_fare_options", {});
+  assert.equal(listed.status, "ok");
+  assert.equal(listed.total_options, 1);
+  const input = { option_id: listed.options[0].option_id };
+  assert.equal((await p.run("prepare_itinerary", input)).status, "prepared");
+  empty.querySelector(".per-pax-amount").textContent = award ? "10K" : "$200";
+  assert.equal((await p.run("get_fare_options", {})).status, "site_changed");
+  assert.equal((await p.run("prepare_itinerary", input)).status, "site_changed");
 });

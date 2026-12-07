@@ -261,7 +261,7 @@
           )
             return { kind: "blocked" };
           if (!submitted) return { kind: "waiting" };
-          const errors = [
+          const notices = [
             ...document.querySelectorAll(
               "[role=alert],.error,.error-message,.message",
             ),
@@ -269,8 +269,10 @@
             .filter(visible)
             .map((e) => e.textContent.trim())
             .filter(Boolean);
+          const searchFailed = () => notices.some(t => /our system is having trouble|something went wrong|unable to process|invalid (?:airport|date)/i.test(t)) ||
+            [...document.querySelectorAll(".error,.error-message")].some(e => visible(e) && e.textContent.trim());
           if (location.origin !== "https://www.aa.com" || location.pathname !== "/booking/choose-flights/1")
-            return { kind: "waiting", errors };
+            return { kind: searchFailed() ? "error" : "waiting" };
           // @xwebmcp-inline lib/aa-results-state.js
           const aaResultsState = (visible) => {
             const loading = (root) => {
@@ -291,10 +293,13 @@
           if (state.loading) return { kind: "waiting" };
           const count = state.count?.textContent?.match(/([\d,]+)\s+results?/i);
           const total = count ? Number(count[1].replaceAll(",", "")) : null;
+          const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')].filter(visible);
+          const dateMatches = dates.length === 1 && dates[0].id === `carousel-${expected.departDate}`;
+          if (dates.length && !dateMatches) return { kind: "unconfirmed_date" };
           if (total === 0) return { kind: "no_results", total };
           if (total === null || ![...document.querySelectorAll(selector)].some(e => visible(e) && e.textContent.trim())) {
             const empty = [
-              ...errors,
+              ...notices,
               ...[...document.querySelectorAll(".no-results h2")]
                 .filter(visible)
                 .map((e) => e.textContent.trim()),
@@ -304,8 +309,9 @@
               ),
             );
             if (empty) return { kind: "no_results", total: 0 };
-            return { kind: "waiting", errors };
+            return { kind: searchFailed() ? "error" : "waiting" };
           }
+          if (!dateMatches) return { kind: "unconfirmed_date" };
           const text = (e) =>
             (e?.textContent ?? "").replace(/\s+/g, " ").trim();
           const rows = [
@@ -636,15 +642,14 @@
               s.url,
             );
           }
-          if (s.errors?.length)
+          if (s.kind === "unconfirmed_date")
+            return output("error", "Could not confirm the requested departure date on the results page; no fares were returned.");
+          if (s.kind === "error")
             return output(
               "error",
               "The website reported a search error. Review the current page manually; no flight was selected or reserved.",
             );
-          await waitForElement(
-            `${priceSelector}, .no-results h2, iframe[src*="challenge-assets"], [role=alert]`,
-            { timeoutSec: seconds(2) },
-          );
+          await waitMs(seconds(0.5) * 1000);
         }
         return output(
           "timeout",
