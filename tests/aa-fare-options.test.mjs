@@ -289,6 +289,16 @@ test("fractional miles without K are not rounded into a mileage", async () => {
   assert.equal(out.status, "error"); assert.match(out.message, /\(Row 1: unrecognized award format\)/);
 });
 
+test("the calendar quotes the visible price, not a hidden previous quote", async () => {
+  const p = page();
+  const old = p.days[0].querySelector(".weekly-price");
+  old.textContent = "$99";
+  old.checkVisibility = () => false;
+  p.days[0] = node("", {}, { ".weekly-price": [old, node("$286")] }, { id: p.days[0].id });
+  const out = await p.run("get_fare_options", {});
+  assert.equal(out.calendar[0].amount, 286);
+});
+
 test("a loaded calendar date without a price has no amount, but a malformed price still fails", async () => {
   const p = page();
   p.days[0].querySelector(".weekly-price").textContent = "--";
