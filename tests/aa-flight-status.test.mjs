@@ -143,9 +143,10 @@ test("sends exactly one same-origin POST with the headers the site requires", as
   await page.run(good);
   assert.equal(page.calls.length, 1);
   const { url, init } = page.calls[0];
-  assert.equal(url, "/flightinfo/v1.2/");
+  assert.equal(url, WWW + "/flightinfo/v1.2/");
   assert.equal(init.method, "POST");
   assert.equal(init.credentials, "same-origin");
+  assert.equal(init.redirect, "error");
   assert.equal(init.headers.locale, "en");
   assert.equal(init.headers["Client-Details"], "aa-ct-aacom/flifoui");
   assert.equal(init.headers["content-type"], "application/json");
@@ -289,6 +290,7 @@ test("challenges, throttling, errors and format changes are typed and never empt
     [() => reply(404, "missing", html), "site_changed", 404],
     [() => reply(200, "not json{", "application/json"), "site_changed", 200],
     [() => reply(200, { flights: null }), "site_changed", 200],
+    [() => reply(200, { flights: [{ flightNumber: good.flight_number }] }), "site_changed", 200],
     [() => reply(200, { results: [] }), "site_changed", 200],
     [() => reply(200, { flights: [flightRow({ flightNumber: "999" })] }), "site_changed", 200],
     [() => reply(200, { flights: [null] }), "site_changed", 200],
@@ -365,7 +367,7 @@ test("the tool never navigates or issues anything but its one POST", async () =>
   const page = setup();
   for (const input of [good, { flight_number: "AA 1", date: "2026-12-31" }]) await page.run(input);
   assert.equal(page.calls.length, 2);
-  assert.ok(page.calls.every((c) => c.init.method === "POST" && c.url === "/flightinfo/v1.2/"));
+  assert.ok(page.calls.every((c) => c.init.method === "POST" && c.url === WWW + "/flightinfo/v1.2/"));
   assert.deepEqual(page.navigations, []);
 });
 
@@ -378,6 +380,7 @@ test("the incoming flight drops leading zeros and the site's 0000 placeholder", 
     [{ priorLegFlightNumber: null, priorLegOriginDate: "2026-09-22" }, null],
     [{ priorLegFlightNumber: "12345", priorLegOriginDate: "2026-09-22" }, null],
     [{ priorLegFlightNumber: "1e3", priorLegOriginDate: "2026-09-22" }, null],
+    [{ priorLegFlightNumber: ["0567"], priorLegOriginDate: "2026-09-22" }, null],
     [{ priorLegFlightNumber: "2464", priorLegOriginDate: ["2026-09-22"] }, { flight_number: "2464", origin_date: null }]
   ];
   for (const [previousFlightInfo, expected] of cases) {

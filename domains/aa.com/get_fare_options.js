@@ -145,7 +145,7 @@
     // "$286" -> 286 with symbol "$"; award "16.1K" -> 16100 and "12,500" -> 12500 miles, computed from the digits so
     // that no floating-point product decides whether a mileage is whole.
     const aaAmount = (raw, miles) => {
-      const m = miles ? raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i) : raw.match(/^([\p{Sc}A-Z]{1,5})((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
+      const m = miles ? raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i) : raw.match(/^([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
       if (!m) throw Error("Unrecognized fare amount");
       let value;
       if (miles) {
@@ -157,8 +157,8 @@
       return { value, symbol: miles ? null : m[1].trim() };
     };
     // Every enabled fare on the page, or { failure } when the page is not an unambiguous outbound results page.
-    const aaReadOptions = async () => {
-      const visible = (e) => e.getClientRects().length > 0;
+    const aaReadOptions = () => {
+      const visible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
       const count = aaText(document.querySelector(".result-count")).match(/^([\d,]+)\s+results?$/i);
       if (!count) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
       if (Number(count[1].replaceAll(",", "")) === 0) return { failure: aaFail("no_results", "The site explicitly reports zero flight results.") };
@@ -166,8 +166,9 @@
       if (dates.length !== 1) return { failure: aaFail("site_changed", "Exactly one selected departure date is required for an unambiguous preview.") };
       const departure_date = dates[0].id.slice(9);
       if (!aaValidDate(departure_date)) return { failure: aaFail("site_changed", "The selected departure date is invalid.") };
-      const award = !!document.querySelector(".flight-row");
-      const rows = [...document.querySelectorAll(award ? ".flight-row" : ".slice-details")].filter(visible);
+      const awardRows = [...document.querySelectorAll(".flight-row")].filter(visible);
+      const award = awardRows.length > 0;
+      const rows = award ? awardRows : [...document.querySelectorAll(".slice-details")].filter(visible);
       if (!rows.length || rows.length > 100) return { failure: aaFail("site_changed", "Expected 1–100 rendered outbound flight rows; nothing was selected.") };
       const options = [];
       for (const [row_index, row] of rows.entries()) {
@@ -189,9 +190,9 @@
         const modes = [...row.querySelectorAll(".transportation-type")].map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
         const transport_types = award && !modes.length ? flight_numbers.map(() => "unknown") : modes;
         if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || duration_minutes < 1 || duration_minutes > 10000) throw Error("Incomplete flight row");
-        const buttons = [...row.querySelectorAll("button.btn-flight")];
+        const buttons = [...row.querySelectorAll("button.btn-flight").entries()].filter(([, button]) => visible(button));
         if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
-        for (const [fare_index, button] of buttons.entries()) {
+        for (const [fare_index, button] of buttons) {
           if (button.disabled || button.getAttribute("aria-disabled") === "true") continue;
           const fare_label = aaText(button.querySelector(award ? ".hidden-product-type" : ".hidden-product-group"));
           const raw = aaText(button.querySelector(".per-pax-amount"));
@@ -200,7 +201,7 @@
           const trip_type = /Round trip/i.test(basisText) ? "round_trip" : /One way/i.test(basisText) ? "one_way" : null;
           if (!fare_label || fare_label.length > 80 || !trip_type || (!award && !/per person/i.test(basisText))) throw Error("Unrecognized fare basis");
           const parsed = aaAmount(raw, award);
-          const addon = award ? aaText(button.querySelector(".per-pax-addon")).match(/^\+\s*([\p{Sc}A-Z]{1,5})((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u) : null;
+          const addon = award ? aaText(button.querySelector(".per-pax-addon")).match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u) : null;
           if (award && !addon) throw Error("Missing award taxes");
           const tax_amount = addon ? Number(addon[2].replaceAll(",", "")) : null;
           if (tax_amount !== null && (!Number.isFinite(tax_amount) || tax_amount > 100000000)) throw Error("Invalid award taxes");
@@ -211,13 +212,14 @@
             amount: parsed.value, currency_symbol: award ? addon[1].trim() : parsed.symbol, tax_amount,
             per_person: true, price_is_from: !award
           };
-          const bytes = new TextEncoder().encode(JSON.stringify({ row_index, fare_index, ...option }));
-          const digest = await crypto.subtle.digest("SHA-256", bytes);
-          const option_id = "aa_" + [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
-          options.push({ option_id, ...option });
+          options.push({ key: JSON.stringify({ row_index, fare_index, ...option }), option });
         }
       }
       return { departure_date, award, selected: dates[0], options };
+    };
+    const aaOptionId = async ({ key }) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+      return "aa_" + [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
     };
     // @xwebmcp-end
     const args = input === undefined ? {} : input;
@@ -226,9 +228,8 @@
     const page = aaPageFailure();
     if (page) return page;
     try {
-      const { failure, departure_date, award, selected, options } = await aaReadOptions();
+      const { failure, departure_date, award, selected, options } = aaReadOptions();
       if (failure) return failure;
-      if (context?.signal?.aborted) return aaFail("error", "Cancelled while reading; nothing was selected or reserved.");
       if (!options.length) return aaFail("site_changed", "Flight rows exist but no complete fare options could be read.");
       const calendarButtons = [...document.querySelectorAll('#weeklyCarousel button[id^="carousel-"]')];
       if (calendarButtons.length > 31) throw Error("Unexpected calendar size");
@@ -241,7 +242,11 @@
         return { date, selected: button === selected, payment: award ? "miles" : "cash", amount: parsed?.value ?? null, currency_symbol: parsed?.symbol ?? null };
       });
       const offset = args.offset ?? 0, limit = args.limit ?? 10;
-      return { status: "ok", departure_date, total_options: options.length, offset, next_offset: offset + limit < options.length ? offset + limit : null, options: options.slice(offset, offset + limit), calendar };
+      const pageOptions = await Promise.all(options.slice(offset, offset + limit).map(async entry => ({
+        option_id: await aaOptionId(entry), ...entry.option
+      })));
+      if (context?.signal?.aborted) return aaFail("error", "Cancelled while reading; nothing was selected or reserved.");
+      return { status: "ok", departure_date, total_options: options.length, offset, next_offset: offset + limit < options.length ? offset + limit : null, options: pageOptions, calendar };
     } catch {
       return aaFail("site_changed", "The rendered flight, fare, or calendar format is not recognized. Nothing was selected or reserved.");
     }

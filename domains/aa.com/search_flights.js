@@ -428,11 +428,13 @@
             "Form values did not match the requested search. Search was not submitted.",
           );
         const award = input.pay_with === "miles";
-        if (values.miles !== award)
+        if (award && values.miles == null)
+          return output("error", "Award search is unavailable on this form. Search was not submitted.");
+        if (Boolean(values.miles) !== award)
           await click('label[for="flightSearchForm.tripType.redeemMiles"]', {
             timeoutSec: seconds(5),
           });
-        if (await js(() => document.querySelector('[name=redeemMiles]')?.checked) !== award)
+        if (await js(() => document.querySelector('[name=redeemMiles]')?.checked === true) !== award)
           return output("error", "Payment mode did not match the requested search. Search was not submitted.");
         if (context?.signal?.aborted) return output("error", "Cancelled before search submission.");
         await click("input[type=submit][value=Search]", {
@@ -458,10 +460,15 @@
               (expected) => {
                 const text = (e) =>
                   (e?.textContent ?? "").replace(/\s+/g, " ").trim();
+                const visible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
                 const rows = [
                   ...document.querySelectorAll(expected.pay_with === "miles" ? ".flight-row" : ".slice-details"),
-                ].filter((e) => e.getClientRects().length);
-                const flights = rows.slice(0, 100).map((row, index) => {
+                ].filter(visible);
+                const flights = [];
+                for (const [index, row] of rows.entries()) {
+                  const buttons = [...row.querySelectorAll("button.btn-flight")];
+                  const offered = buttons.filter(b => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+                  if (buttons.length && !offered.length) continue;
                   const get = (sel) => text(row.querySelector(sel));
                   const numbers = [
                     ...row.querySelectorAll(".flight-number"),
@@ -498,13 +505,13 @@
                     stops = /Nonstop/i.test(stopText)
                       ? 0
                       : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
-                  const prices = [...row.querySelectorAll("button.btn-flight")]
+                  const prices = offered
                     .map((b) => {
                       const raw = text(b.querySelector(".per-pax-amount"));
-                      if (!raw || b.disabled || b.getAttribute?.("aria-disabled") === "true") return null;
+                      if (!raw) return null;
                       if (expected.pay_with === "miles") {
                         const match = raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i);
-                        const addon = text(b.querySelector('.per-pax-addon')).match(/^\+\s*([\p{Sc}A-Z]{1,5})((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
+                        const addon = text(b.querySelector('.per-pax-addon')).match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
                         const label = text(b.querySelector('.hidden-product-type'));
                         const detail = text(b.querySelector('.trip-type'));
                         const basis = /Round trip/i.test(detail) ? "roundTrip" : /One way/i.test(detail) ? "oneWay" : null;
@@ -515,7 +522,7 @@
                         return { miles, tax_amount: Number(addon[2].replaceAll(',', '')), currency_symbol: addon[1].trim(), basis, per_person: true, fare_label: label.slice(0, 80) };
                       }
                       const match = raw.match(
-                        /^([\p{Sc}A-Z]{1,5})((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u,
+                        /^([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u,
                       );
                       const label = text(
                         b.querySelector(".hidden-product-group"),
@@ -567,7 +574,7 @@
                     arr.offset > 3
                   )
                     throw Error(`Row ${index + 1}: incomplete flight data`);
-                  return {
+                  flights.push({
                     airline: [
                       ...new Set(numbers.map((n) => n.split(" ")[0])),
                     ].join("/"),
@@ -587,8 +594,9 @@
                       departureAirport === expected.origin &&
                       arrivalAirport === expected.destination,
                     price: prices[0],
-                  };
-                });
+                  });
+                  if (flights.length === 100) break;
+                }
                 return flights;
               },
               { arg: input },
@@ -603,7 +611,7 @@
             ).length;
             const scope =
               exact === 0
-                ? `No exact ${input.origin}–${input.destination} options on this page; all ${parsed.length} rows are nearby-airport alternatives.`
+                ? `All ${parsed.length} returned options are nearby-airport alternatives for ${input.origin}–${input.destination}.`
                 : exact < parsed.length
                   ? `${exact} exact ${input.origin}–${input.destination} options and ${parsed.length - exact} nearby-airport alternatives; inspect matchesRequestedAirports.`
                   : `All ${exact} rows match ${input.origin}–${input.destination}.`;
@@ -630,7 +638,7 @@
         );
       } catch (error) {
         // Only this tool's own failure reasons are passed on, never text from the site or the browser.
-        const reason = String(error?.message ?? "").match(/Row \d+: [a-z ]+|Passenger [a-z ]+/)?.[0];
+        const reason = String(error?.message ?? "").match(/^(?:Row [1-9]\d{0,5}: (?:missing time|unrecognized award format|unrecognized fare format|incomplete flight data)|Passenger (?:selector missing|selection did not stick))$/)?.[0];
         return output(
           Date.now() >= deadline ? "timeout" : "error",
           `The flight search could not be completed${reason ? ` (${reason})` : ""}. No flight was selected or reserved; the current page may require manual review.`,

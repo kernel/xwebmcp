@@ -50,14 +50,20 @@ function row({ award = false, fares = [fare({ award })], number = "AA 1234", ori
     ".duration": node("2h 34m"), ".stops": node("Nonstop")
   }, { ".flight-number": [node(number)], ".transportation-type": award ? [] : [node("", { ".plane": node() })], "button.btn-flight": fares });
 }
-function page({ award = false, rows = [row({ award })], title = "Choose flights", path = "/booking/choose-flights/1", origin = "https://www.aa.com", count = "40 results", calendarCount = 13, selectedCount = 1 } = {}) {
+function page({ award = false, rows = [row({ award })], awardRows = award ? rows : [], title = "Choose flights", path = "/booking/choose-flights/1", origin = "https://www.aa.com", count = "40 results", calendarCount = 13, selectedCount = 1 } = {}) {
   const days = Array.from({ length: calendarCount }, (_, i) => node("", { ".weekly-price": node(award ? "10.5K" : "$286") }, {}, { id: `carousel-2026-10-${String(i + 9).padStart(2, "0")}` }));
   const selected = node("", {}, {}, { id: `carousel-${date}` });
   if (days.length >= 7) days[6] = selected;
   const document = {
     title,
-    querySelector: selector => selector === ".flight-row" ? (award ? rows[0] : null) : selector === ".result-count" ? node(count) : null,
-    querySelectorAll: selector => selector === '#weeklyCarousel button.selected-slide[id^="carousel-"]' ? Array(selectedCount).fill(selected) : selector === '#weeklyCarousel button[id^="carousel-"]' ? days : selector === (award ? ".flight-row" : ".slice-details") ? rows : []
+    querySelector: selector => selector === ".flight-row" ? awardRows[0] : selector === ".result-count" ? node(count) : null,
+    querySelectorAll(selector) {
+      if (selector === '#weeklyCarousel button.selected-slide[id^="carousel-"]') return Array(selectedCount).fill(selected);
+      if (selector === '#weeklyCarousel button[id^="carousel-"]') return days;
+      if (selector === ".flight-row") return awardRows;
+      if (selector === ".slice-details" && !award) return rows;
+      return [];
+    }
   };
   const globals = { document, location: { origin, pathname: path }, crypto: webcrypto, TextEncoder, Uint8Array, Date };
   for (const key of ["fetch", "open", "setTimeout"]) globals[key] = () => { throw Error(`Forbidden interaction: ${key}`); };
@@ -169,19 +175,21 @@ test("cancellation before page read yields no preparation", async () => {
   assert.equal((await p.run("get_fare_options", {}, { signal: controller.signal })).status, "error");
 });
 
-function searchHarness(award) {
-  const r = row({ award }); const clicks = []; let paidWithMiles = false;
+function searchHarness(award, { rows = [row({ award })], hasMilesControl = true } = {}) {
+  const clicks = []; let paidWithMiles = false;
   const inputDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
   const input = { origin: "DFW", destination: "ORD", departDate: inputDate, tripType: "oneWay", pay_with: award ? "miles" : "cash" };
   const globals = {
     pageInfo: async () => ({ url: "https://www.aa.com/booking/choose-flights/1?sid=secret#private" }),
     js: async (fn, options) => {
       const code = fn.toString();
-      if (code.includes("const text =")) return vm.runInNewContext(`(${code})(expected)`, { expected: input, document: { querySelectorAll: () => [r] } });
+      if (code.includes("const text =")) return vm.runInNewContext(`(${code})(expected)`, { expected: input, document: { querySelectorAll: () => rows } });
       if (code.includes("const form =")) return true;
-      if (code.includes("const errors =")) return { kind: "results", total: 1 };
-      if (code.includes("const val =")) return { origin: input.origin, destination: input.destination, depart: `${inputDate.slice(5,7)}/${inputDate.slice(8,10)}/${inputDate.slice(0,4)}`, trip: "oneWay", miles: paidWithMiles };
-      if (code.includes("redeemMiles")) return paidWithMiles;
+      if (code.includes("const errors =")) return { kind: "results", total: rows.length };
+      if (code.includes("const val =")) return { origin: input.origin, destination: input.destination, depart: `${inputDate.slice(5,7)}/${inputDate.slice(8,10)}/${inputDate.slice(0,4)}`, trip: "oneWay", miles: hasMilesControl ? paidWithMiles : undefined };
+      if (code.includes("redeemMiles")) return vm.runInNewContext(`(${code})()`, {
+        document: { querySelector: () => hasMilesControl ? { checked: paidWithMiles } : null }
+      });
       if (code.includes("tripType]:checked")) return "oneWay";
       return undefined;
     },
@@ -191,7 +199,7 @@ function searchHarness(award) {
     fillInput: async () => {}, pressKey: async () => {}
   };
   const def = vm.runInNewContext(`(${sources.search_flights})`, globals)[0];
-  return { def, input, clicks, row: r };
+  return { def, input, clicks, row: rows[0], globals };
 }
 for (const award of [false, true]) test(`existing search preserves ${award ? "award miles and taxes" : "cash"} parsing without selecting a fare`, async () => {
   const p = searchHarness(award); const out = plain(await p.def.execute(p.input));
@@ -294,4 +302,88 @@ test("search_flights skips aria-disabled fare buttons and filters empty operatin
   assert.ok(conforms(p.def.tool.outputSchema, out), JSON.stringify(out));
   assert.equal(out.flights[0].price.miles, 10500);
   assert.deepEqual(out.flights[0].operatingAirlines, ["Envoy Air as American Eagle"]);
+});
+
+function onNextDigest(p, updatePage) {
+  function digest(...args) {
+    p.globals.crypto = webcrypto;
+    updatePage();
+    return webcrypto.subtle.digest(...args);
+  }
+  p.globals.crypto = { subtle: { digest } };
+}
+
+test("listing captures the calendar and all quoted amounts before a refresh", async () => {
+  const second = fare({ value: "$200" });
+  const p = page({ rows: [row({ fares: [fare({ value: "$100" }), second] })] });
+  onNextDigest(p, () => {
+    p.selected.id = "carousel-2026-10-16";
+    second.querySelector(".per-pax-amount").textContent = "$250";
+  });
+  const out = await p.run("get_fare_options", {});
+  assert.deepEqual(out.options.map(o => o.amount), [100, 200]);
+  assert.equal(out.departure_date, date);
+  assert.equal(out.calendar.find(day => day.selected).date, date);
+});
+
+test("preparation rejects a fare repriced while resolving its ID", async () => {
+  const button = fare({ value: "$100" });
+  const p = page({ rows: [row({ fares: [button] })] });
+  const { options } = await p.run("get_fare_options", {});
+  onNextDigest(p, () => { button.querySelector(".per-pax-amount").textContent = "$250"; });
+  const preview = await p.run("prepare_itinerary", { option_id: options[0].option_id });
+  assert.equal(preview.status, "stale_selection");
+  assert.ok(!Object.hasOwn(preview, "option"));
+});
+
+test("only visible fares are listed and prepared, even with hidden award markup", async () => {
+  const awardRow = row({ award: true });
+  awardRow.getClientRects = () => [];
+  const button = fare({ value: "USD\u00a0123" });
+  const p = page({ awardRows: [awardRow], rows: [row({ fares: [button, fare()] })] });
+  const { options } = await p.run("get_fare_options", {});
+  assert.equal(options[0].amount, 123);
+  assert.equal(options[0].payment, "cash");
+  button.getClientRects = () => [];
+  assert.deepEqual((await p.run("get_fare_options", {})).options.map(o => o.amount), [286]);
+  assert.equal((await p.run("prepare_itinerary", { option_id: options[0].option_id })).status, "stale_selection");
+});
+
+test("cash search preserves available fares alongside sold-out rows and hidden prices", async () => {
+  const soldOut = row({ fares: [fare({ disabled: true })] });
+  const hidden = fare({ value: "$1" });
+  hidden.getClientRects = () => [];
+  const available = row({ fares: [hidden, fare({ value: "$ 150" })] });
+  const p = searchHarness(false, { rows: [soldOut, available] });
+  const out = await p.def.execute(p.input);
+  assert.equal(out.status, "ok");
+  assert.deepEqual(plain(out.flights.map(f => f.price.amount)), [150]);
+  assert.equal(out.totalResults, 2);
+});
+
+test("airport-match statements are scoped to the returned rows", async () => {
+  const nearby = row({ destination: "MDW" });
+  const p = searchHarness(false, { rows: [...Array(100).fill(nearby), row()] });
+  const out = await p.def.execute(p.input);
+  assert.equal(out.totalResults, 101);
+  assert.equal(out.exactMatchCount, 0);
+  assert.equal(out.status, "alternatives_only");
+  assert.match(out.message, /100 returned options/);
+});
+
+test("a cash-only form submits cash and declines an award search", async () => {
+  const cash = searchHarness(false, { hasMilesControl: false });
+  assert.equal((await cash.def.execute(cash.input)).status, "ok");
+  assert.ok(!cash.clicks.some(s => s.includes("redeemMiles")));
+  const award = searchHarness(true, { hasMilesControl: false });
+  assert.equal((await award.def.execute(award.input)).status, "error");
+  assert.ok(!award.clicks.some(s => s.includes("redeemMiles") || s.includes("type=submit")));
+});
+
+test("helper errors containing passenger text receive the generic message", async () => {
+  const p = searchHarness(false);
+  p.globals.fillInput = async () => { throw Error("Passenger private helper detail"); };
+  const out = await p.def.execute(p.input);
+  assert.equal(out.status, "error");
+  assert.doesNotMatch(out.message, /private helper detail/);
 });

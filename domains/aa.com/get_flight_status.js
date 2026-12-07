@@ -154,6 +154,10 @@
     const airport = (value) => (typeof value === "string" && /^[A-Z]{3}$/.test(value) ? value : null);
     const time = (value) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value) ? value : null);
     const flag = (value) => (typeof value === "boolean" ? value : null);
+    const flightNumber = (value) => {
+      if ((typeof value !== "string" && typeof value !== "number") || !/^[0-9]{1,4}$/.test(String(value))) return null;
+      return Number(value) > 0 ? String(Number(value)) : null;
+    };
     if (context?.signal?.aborted) return failure("error", "The request to American was cancelled before sending; nothing was requested.");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
@@ -161,9 +165,10 @@
     context?.signal?.addEventListener?.("abort", onAbort, { once: true });
     let res, body, raw;
     try {
-      res = await fetch("/flightinfo/v1.2/", {
+      res = await fetch(ORIGIN + "/flightinfo/v1.2/", {
         method: "POST",
         credentials: "same-origin",
+        redirect: "error",
         headers: { "content-type": "application/json", accept: "application/json, text/plain, */*", locale: "en", "Client-Details": "aa-ct-aacom/flifoui" },
         body: JSON.stringify([{ airlineCode: "AA", destAirportCode: "", flightNumber: flight_number, fltOrgDate: input.date, orgAirportCode: "" }]),
         signal: controller.signal
@@ -186,7 +191,7 @@
       return failure("site_changed", "American's flight-status service did not answer in the expected shape (HTTP " + res.status + "); its request or response format may have changed.", res.status);
     if (body.flights.length === 0)
       return failure("no_results", "American lists no flight AA " + flight_number + " departing on " + input.date + ". It may not operate that day, or the date may be outside what American's flight status keeps.", 200);
-    if (body.flights.some((f) => !f || typeof f !== "object" || (typeof f.flightNumber !== "string" && typeof f.flightNumber !== "number") || !/^[0-9]{1,4}$/.test(String(f.flightNumber)) || String(Number(f.flightNumber)) !== flight_number))
+    if (body.flights.some((f) => flightNumber(f?.flightNumber) !== flight_number))
       return failure("site_changed", "American returned a row for a different flight number than requested; not returning it.", 200);
     const flights = body.flights.slice(0, 10).map((f) => {
       const dep = f.departureInfo || {};
@@ -196,7 +201,7 @@
       const equipment = f.equipment || {};
       const prior = f.previousFlightInfo || {};
       const passenger = f.disruptionMessage?.passengerMessage || {};
-      const priorNumber = /^[0-9]{1,4}$/.test(prior.priorLegFlightNumber) ? String(Number(prior.priorLegFlightNumber)) : "";
+      const priorNumber = flightNumber(prior.priorLegFlightNumber);
       return {
         flight_number,
         airline_code: code(f.airlineCode),
@@ -213,9 +218,15 @@
         arrival: { airport_code: airport(arr.airportCode), city: text(arr.cityName), terminal: short(arr.terminal), gate: short(arr.gate), baggage_claim: short(arr.baggageClaim), scheduled: time(arr.scheduledArrivalTime), estimated: time(arr.estimatedArrivalTime), actual: time(arr.actualArrivalTime) },
         aircraft: { name: text(equipment.displayName), code: code(equipment.equipmentCode) },
         amenities: { wifi: flag(f.wifiAvailable), power: flag(f.powerPortAvailable) },
-        incoming_flight: /^[1-9][0-9]{0,3}$/.test(priorNumber) ? { flight_number: priorNumber, origin_date: typeof prior.priorLegOriginDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(prior.priorLegOriginDate) ? prior.priorLegOriginDate : null } : null
+        incoming_flight: priorNumber ? { flight_number: priorNumber, origin_date: typeof prior.priorLegOriginDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(prior.priorLegOriginDate) ? prior.priorLegOriginDate : null } : null
       };
     });
+    const hasTime = (stop) => stop.scheduled || stop.estimated || stop.actual;
+    const hasUpdate = (f) => f.status_text || f.status_key || f.passenger_message ||
+      f.canceled || f.diverted || f.landed || f.in_flight ||
+      hasTime(f.departure) || hasTime(f.arrival) || f.departure.scheduled_boarding || f.departure.estimated_boarding;
+    if (!flights.every(hasUpdate))
+      return failure("site_changed", "American returned a flight without recognizable status or schedule information.", 200);
     return {
       status: "ok",
       query: { flight_number, date: input.date },
