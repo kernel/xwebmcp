@@ -469,3 +469,20 @@ test("each undated flight must match the requested day or continue an identified
   assert.equal(await status(from("ORD", "2026-10-02T07:10:00-05:00")), "ok");
   assert.equal(await status(flightRow()), "ok");
 });
+
+test("invalid timestamps alone do not establish a flight status", async () => {
+  for (const scheduledDepartureTime of ["2026-10-01T27:15:00-05:00", "2026-10-01T08:15:00+05:60", "2026-02-29T08:15:00Z"]) {
+    const row = { flightNumber: good.flight_number, fltOrgDate: good.date, departureInfo: { scheduledDepartureTime } };
+    const out = await setup({ respond: () => reply(200, { flights: [row] }) }).run(good);
+    assert.equal(out.status, "site_changed", scheduledDepartureTime);
+  }
+});
+
+test("invalid times are omitted without losing a valid local timestamp", async () => {
+  const scheduled = "2028-02-29T00:15:00.123456+05:30";
+  const row = { flightNumber: good.flight_number, departureInfo: { scheduledDepartureTime: scheduled, actualDepartureTime: "2028-02-30T00:15:00+05:30" } };
+  const out = await setup({ respond: () => reply(200, { flights: [row] }) }).run({ ...good, date: "2028-02-29" });
+  assert.equal(out.status, "ok");
+  assert.equal(out.flights[0].departure.scheduled, scheduled);
+  assert.equal(out.flights[0].departure.actual, null);
+});

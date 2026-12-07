@@ -152,7 +152,12 @@
     };
     const code = (value) => (typeof value === "string" && /^[A-Z0-9]{2,4}$/.test(value) ? value : null);
     const airport = (value) => (typeof value === "string" && /^[A-Z]{3}$/.test(value) ? value : null);
-    const time = (value) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value) ? value : null);
+    const time = (value) => {
+      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) return null;
+      // Date.parse normalizes dates like February 30. Check the local date before applying the offset.
+      const day = value.slice(0, 10);
+      return new Date(day).toISOString().slice(0, 10) === day ? value : null;
+    };
     const flag = (value) => (typeof value === "boolean" ? value : null);
     const flightNumber = (value) => {
       if ((typeof value !== "string" && typeof value !== "number") || !/^[0-9]{1,4}$/.test(String(value))) return null;
