@@ -51,7 +51,7 @@ test("every listings tool is one expression with typed schemas and a matching re
     // documented exception, because the page's analytics navigate cross-origin iframes on those changes.
     if (definition.kind === "cdp") {
       assert.ok(["set_listing_sort", "set_listing_filters"].includes(name));
-      assert.match(body, /^async \(input\) => js\(async \(input\) =>/);
+      assert.match(body, /vslRunSteps/);
       assert.match(entry.notes, /CDP exception/);
     }
   }
@@ -198,7 +198,7 @@ test("the panel's bot-protection error is not_ready with the recovery, and no ac
   const out = await invoke(p, READ);
   assert.equal(out.status, "not_ready");
   assert.equal(out.results.state, "error");
-  assert.match(out.message, /Sorry, there was an error.*mouse.*open_event_listings again/);
+  assert.match(out.message, /Sorry, there was an error.*Reload the current page/);
   assert.deepEqual(out.listings, []);
   for (const [name, input] of [["set_ticket_quantity", { quantity: 3 }], ["set_listing_sort", { sort: "deal_score" }], ["set_listing_filters", { clear: true }], ["show_more_listings", {}]]) {
     const refused = await invoke(p, name, input);
@@ -299,6 +299,7 @@ test("open_event_listings reports an unknown event, the panel's error and malfor
   const unknown = page({ path: "/" });
   const missing = await invoke(unknown, OPEN, { event: "https://www.vividseats.com/no-such-event/production/999", quantity: 2 });
   assert.equal(missing.status, "not_found");
+  assert.deepEqual([missing.page, missing.price_group_id, missing.available_actions], [null, null, []]);
   assert.match(missing.message, /\/404.*search_events/);
   assert.match(missing.next_steps[0], /list its WebMCP tools again/);
   // A panel that stays in its error after the tool's mouse input and two reloads.
@@ -306,7 +307,7 @@ test("open_event_listings reports an unknown event, the panel's error and malfor
   const blocked = await invoke(stuck, OPEN, { event: EVENT_URL, quantity: 2 });
   assert.equal(blocked.status, "not_ready");
   assert.ok(stuck.navigations.length >= 3);
-  assert.match(blocked.message, /still shows .*reloaded it \d+ time\(s\).*open_event_listings again/);
+  assert.match(blocked.message, /Reload the current page/);
   assert.match(blocked.next_steps[0], /list its WebMCP tools again/);
   const p = page({ path: "/" });
   for (const input of [{}, { event: "https://example.com" + EVENT_PATH }, { event: "http://www.vividseats.com" + EVENT_PATH }, { event: "https://www.vividseats.com/example/performer/9001" },
@@ -386,8 +387,93 @@ test("show_more_listings offsets by readable rows when earlier rows were skipped
   assert.equal(out.status, "changed");
   assert.equal(out.results.skipped_rows, 1);
   assert.equal(out.results.offset, 19);
-  assert.equal(out.listings[0].position, 20);
+  assert.equal(out.listings[0].position, 21);
   assert.equal(out.listings[0].listing_id, p.visible()[20][0]);
+});
+
+test("prepare actions require a fee-inclusive row in the returned window", async () => {
+  const p = page({ query: "quantity=2" });
+  p.document.querySelectorAll('[data-testid="fees-included-text"]').forEach(n => n.remove());
+  for (const offset of [0, 100]) {
+    const out = await invoke(p, READ, { offset, limit: 1 });
+    assert.equal(out.available_actions.find(a => a.tool === "prepare_ticket_selection").input, null);
+    assert.equal(out.listings.length, offset === 0 ? 1 : 0);
+  }
+});
+
+test("opening an event confirms the requested quantity and keeps the current filters on a revisit", async () => {
+  const p = page({ query: "quantity=2&maxPrice=200&sort=deal_score" });
+  const navigate = p.navigate.bind(p);
+  p.navigate = address => {
+    const url = new URL(address);
+    url.searchParams.set("quantity", "1");
+    navigate(url.href);
+  };
+  const out = await invoke(p, OPEN, { event: EVENT_URL, quantity: 2 });
+  assert.equal(p.params.get("maxPrice"), "200");
+  assert.equal(p.params.get("sort"), "deal_score");
+  assert.equal(out.status, "not_ready");
+  assert.equal(out.view.quantity, 1);
+  assert.deepEqual(out.listings, []);
+});
+
+test("a quantity in the destination URL alone cannot confirm a quote", async () => {
+  const p = page({ path: "/" });
+  const navigate = p.navigate.bind(p);
+  p.navigate = address => {
+    navigate(address);
+    p.document.querySelector('[data-testid="show-quantity-filter-button"]').remove();
+  };
+  const out = await invoke(p, OPEN, { event: EVENT_URL, quantity: 2 });
+  assert.equal(p.params.get("quantity"), "2");
+  assert.deepEqual([out.status, out.view.quantity, out.listings], ["not_ready", null, []]);
+});
+
+test("a filter which reverts before the final read is unconfirmed", async () => {
+  const p = page({ query: "quantity=2" });
+  const change = p.change.bind(p);
+  p.change = () => {
+    change();
+    p.later(500, () => { p.setParam("maxPrice", null); p.render(); });
+  };
+  const out = await invoke(p, "set_listing_filters", { max_price: 400 });
+  assert.deepEqual([out.status, out.view.max_price, out.applied, out.not_applied], ["unconfirmed", null, [], ["max_price"]]);
+});
+
+test("a remembered quantity without a Clear control stays visible as unavailable", async () => {
+  const p = page({ prompt: false });
+  p.remembered = "2";
+  p.render();
+  const out = await invoke(p, "set_listing_filters", { clear: true });
+  assert.deepEqual([out.status, out.clicked, out.view.quantity], ["unavailable", false, 2]);
+});
+
+test("a panel still loading after a sort cannot confirm the new order", async () => {
+  const p = page({ query: "quantity=2" });
+  const render = p.render.bind(p);
+  p.render = () => {
+    render();
+    if (p.params.has("sort")) { p.count.text = ""; p.panel.children = []; }
+  };
+  const out = await invoke(p, "set_listing_sort", { sort: "deal_score" });
+  assert.deepEqual([out.status, out.clicked, out.results.state], ["not_ready", true, "loading"]);
+});
+
+test("cancellation stops quantity, scroll, sort and multi-filter actions before their next press", async () => {
+  const actions = [["set_ticket_quantity", { quantity: 3 }], ["show_more_listings", {}], ["set_listing_sort", { sort: "deal_score" }], ["set_listing_filters", { min_price: 100 }]];
+  for (const [name, input] of actions) {
+    const p = page({ query: "quantity=2" });
+    const controller = new AbortController();
+    p.later(100, () => controller.abort());
+    await assert.rejects(invoke(p, name, input, { signal: controller.signal }), { name: "AbortError" });
+    assert.deepEqual(p.presses, []);
+    assert.equal(p.loaded, p.batch);
+  }
+  const p = page({ query: "quantity=2" }), controller = new AbortController();
+  const change = p.change.bind(p);
+  p.change = () => { change(); controller.abort(); };
+  await assert.rejects(invoke(p, "set_listing_filters", { zones: ["400 Level"], max_price: 200 }, { signal: controller.signal }), { name: "AbortError" });
+  assert.deepEqual(p.presses, ["zone 400 Level"]);
 });
 
 test("available_actions reflects absent controls and loading state, and hidden zones are omitted", async () => {
@@ -423,7 +509,7 @@ test("open_event_listings gets past the panel's bot-protection error the way a p
   assert.deepEqual(p.navigations, [EVENT_PATH + "?quantity=2", EVENT_PATH + "?quantity=2"]);
   assert.ok(p.mouseInput > 0);
   assert.deepEqual(ids(out), p.visible().slice(0, 3));
-  assert.ok(out.warnings.some(w => /moved the mouse over the page and reloaded it 1 time/.test(w)));
+  assert.ok(out.warnings.some(w => /reloaded it 1 time/.test(w)));
   const twice = page({ path: "/", gated: 2 });
   const second = await invoke(twice, OPEN, { event: EVENT_URL, quantity: 2 });
   assert.equal(second.status, "ok");

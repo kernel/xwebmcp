@@ -34,7 +34,7 @@
   }));
 
   const VSL_VIEW_SCHEMA = vslNullable(vslObject({
-    quantity: { type: ["integer", "null"], minimum: 1, maximum: 8, description: "The page's selected ticket quantity (8 is the page's '8+'); null for Any Quantity." },
+    quantity: { type: ["integer", "null"], minimum: 1, maximum: 8, description: "Quantity shown by the page's control (8 means '8+'). Null for Any Quantity or an unreadable control." },
     quantity_label: { type: ["string", "null"], description: "The quantity control's text, e.g. \"2 Tickets\"." },
     min_price: { type: ["number", "null"], description: "The page's minimum-price filter in US dollars; null when unset." },
     max_price: { type: ["number", "null"], description: "The page's maximum-price filter in US dollars; null when unset." },
@@ -86,7 +86,7 @@
     match: { url_patterns: ["https://www.vividseats.com/*"] },
     tool: {
       name: "list_listings",
-      description: "Read the ticket listings on the current Vivid Seats event page exactly as its listings panel shows them: each loaded row's listing_id, section, row, ticket count, price per ticket (all-in when the row shows 'Fees Incl.'), deal score and badges, in page order, plus the panel's own 'N listings' count and the page's current quantity, price, deal score, perks, zone and sort settings. Read-only: never clicks, hovers, scrolls or changes a filter or sort; to change what the panel lists use set_ticket_quantity, set_listing_filters, set_listing_sort and show_more_listings, which press the page's own controls. Until a quantity is chosen the panel lists every quantity, so a price for N tickets together needs set_ticket_quantity first. Works only on an event page (…/production/<id>); open one from search_events. If the panel shows Vivid Seats' 'Sorry, there was an error' (its bot protection until the page has had mouse input), returns not_ready with the recovery (mouse input, then open_event_listings again). offset and limit only bound the response.",
+      description: "Read the ticket listings on the current Vivid Seats event page exactly as its listings panel shows them: each loaded row's listing_id, section, row, ticket count, price per ticket (all-in when the row shows 'Fees Incl.'), deal score and badges, in page order, plus the panel's own 'N listings' count and the page's current quantity, price, deal score, perks, zone and sort settings. Read-only: never clicks, hovers, scrolls or changes a filter or sort; to change what the panel lists use set_ticket_quantity, set_listing_filters, set_listing_sort and show_more_listings, which press the page's own controls. Until a quantity is chosen the panel lists every quantity, so a price for N tickets together needs set_ticket_quantity first. Works only on an event page (…/production/<id>); open one from search_events. If the panel shows Vivid Seats' 'Sorry, there was an error' (its bot protection until the page has had mouse input), returns not_ready with guidance to reload the current URL and keep its filters. offset and limit only bound the response.",
       inputSchema: {
         type: "object", additionalProperties: false,
         properties: {
@@ -97,7 +97,26 @@
       outputSchema: vslEnvelopeSchema({ statuses: ["ok", "no_listings", "not_ready", "wrong_page", "invalid_input"] }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },
-    execute: async (input) => {
+    execute: async (input, { signal } = {}) => {
+      // @xwebmcp-inline lib/vividseats-page-path.js
+      // Validate the encoded URL segment while keeping the site's original spelling for record lookups.
+      const vsPageId = (pathname, kind) => {
+        const match = /^\/([A-Za-z0-9._~%-]{1,300})\/(production|venue)\/([1-9]\d{0,11})\/?$/.exec(pathname);
+        if (!match || match[2] !== kind) return null;
+        try {
+          const slug = decodeURIComponent(match[1]);
+          if (slug === "." || slug === ".." || /[/\\?#%\u0000-\u001f\u007f]/.test(slug)) return null;
+        } catch { return null; }
+        return Number(match[3]);
+      };
+      // @xwebmcp-end
+      // @xwebmcp-inline lib/vividseats-listings-empty.js
+      const vslEmptyEnvelope = (status, message, { offset = 0, limit = 0, next_steps = [] } = {}) => ({
+        status, message, page: null, view: null,
+        results: { state: "loading", announced_listings: null, rendered_rows: 0, skipped_rows: 0, offset, limit, returned_rows: 0, next_offset: null, more_on_page: false },
+        listings: [], price_group_id: null, warnings: [], registered_tools: { known: false, names: [] }, available_actions: [], next_steps
+      });
+      // @xwebmcp-end
       // @xwebmcp-inline lib/vividseats-listings-read.js
       // Vivid Seats event-page model shared by the vividseats.com listings tools. It reads the listings panel (rows and the
       // page's "N listings" count) and the state of the page's own quantity, price, deal score, perks, zone and sort controls,
@@ -120,7 +139,7 @@
       };
       const VSL_DEAL_SCORES = [10, 9, 8, 7, 6];
       const VSL_ID = /^[A-Za-z0-9_-]{1,40}$/;
-      const VSL_GATED = "Vivid Seats' listings panel shows 'Sorry, there was an error'. Its bot protection answers the page's listings request this way until the page has had user input such as mouse movement or scrolling, and the panel does not ask again by itself. Move the mouse over the page or scroll it (a computer action or a Playwright mouse move), then call open_event_listings again with this event and quantity: it reloads the page and reads its listings in one call.";
+      const VSL_PANEL_ERROR = "The listings panel shows 'Sorry, there was an error'. Reload the current page to preserve its sort and filters, then call list_listings.";
 
       const vslSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       const vslVisible = e => !!e && e.getClientRects().length > 0;
@@ -135,7 +154,8 @@
       };
       const vslDollars = text => { const m = /\$\s*([\d,]+(?:\.\d{1,2})?)/.exec(text || ""); return m ? Number(m[1].replace(/,/g, "")) : null; };
       const vslParams = () => new URLSearchParams(location.search);
-      const vslProductionId = () => { const m = /\/production\/(\d{1,12})\/?$/.exec(location.pathname); return m ? Number(m[1]) : null; };
+      const vslSelectedZones = () => (vslParams().get("selectedGroups") || "").split(/[,|]/).filter(Boolean);
+      const vslProductionId = () => location.origin === "https://www.vividseats.com" ? vsPageId(location.pathname, "production") : null;
 
       const vslQuantityPrompt = () => vslAll('[role="dialog"]').find(d => vslVisible(d) && /How many tickets/i.test(vslText(d))) || null;
       const vslControls = () => ({
@@ -173,10 +193,10 @@
         // The quantity control is authoritative: the page can restore a remembered quantity without putting it in its URL.
         const label = vslText(c.quantity).replace(/^Quantity filter\s*/, "");
         const labeled = /^([1-8])\+? Tickets?$/i.exec(label);
-        const quantity = labeled ? Number(labeled[1]) : /^Any Quantity$/i.test(label) ? null : /^[1-8]$/.test(p.get("quantity") || "") ? Number(p.get("quantity")) : null;
+        const quantity = labeled ? Number(labeled[1]) : null;
         const price = name => { const v = Number(p.get(name)); return p.has(name) && Number.isFinite(v) && v > 0 ? v : null; };
         const deal = Number(p.get("dealScore"));
-        const selected = (p.get("selectedGroups") || "").split(/[,|]/).filter(Boolean);
+        const selected = vslSelectedZones();
         const sortParam = p.get("sort") || null;
         return {
           quantity, quantity_label: label || null,
@@ -190,7 +210,7 @@
       };
 
       // A row as the panel shows it, or the fields it lacks.
-      const vslRow = node => {
+      const vslRow = (node, index) => {
         const id = node.getAttribute("data-listingid");
         const section = vslAll("[data-testid]", node).map(e => [e.getAttribute("data-testid"), vslText(e)]).find(([t, x]) => x && t === x)?.[1] ?? null;
         const rowText = vslText(node.querySelector('[data-testid="row"]')).replace(/^Row\s*/i, "") || node.getAttribute("data-rowid") || null;
@@ -202,7 +222,7 @@
         const missing = [!id || !VSL_ID.test(id) ? "listing_id" : null, section ? null : "section", price > 0 ? null : "price"].filter(Boolean);
         if (missing.length) return { missing };
         return {
-          listing_id: id, section, row: rowText,
+          position: index + 1, listing_id: id, section, row: rowText,
           tickets_text: tickets ? tickets[0].replace(/\s+/g, " ") : null,
           min_tickets: tickets ? Number(tickets[1]) : null, max_tickets: tickets ? Number(tickets[2] || tickets[1]) : null,
           price_per_ticket: price, price_text: priceText,
@@ -223,13 +243,16 @@
       };
 
       // Waits until the panel shows listings, none, or its error, and its rows have stayed the same for quiet_ms.
-      const vslSettle = async ({ ms = 8000, quiet_ms = 600 } = {}) => {
+      const vslSettle = async ({ ms = 8000, quiet_ms = 600, onEvent, signal } = {}) => {
         const until = Date.now() + ms;
         let key = null, since = 0;
-        while (Date.now() < until) {
+        while (Date.now() < until && onEvent()) {
+          signal?.throwIfAborted();
           const state = vslPanelState();
           if (state === "error") return true;
-          if (state !== "loading") {
+          if (state === "loading") {
+            key = null;
+          } else {
             const now = vslRowsKey() + "|" + vslCountText();
             if (now !== key) { key = now; since = Date.now(); }
             else if (Date.now() - since >= quiet_ms) return true;
@@ -259,10 +282,10 @@
         add("list_listings", ready, false, win && win.next_offset !== null ? { offset: win.next_offset } : { offset: 0 }, ready ? "Reads the loaded rows again; never changes the page." : "The panel has no listings to read yet.");
         const quantityOffered = prompt || !!c.quantity;
         add("set_ticket_quantity", quantityOffered && ready, true, { quantity: s.view.quantity === 2 ? 1 : 2 },
-          !quantityOffered ? "The page shows no quantity control." : !ready ? (s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.") : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
+          !quantityOffered ? "The page shows no quantity control." : !ready ? (s.state === "error" ? VSL_PANEL_ERROR : "The panel has no listings yet.") : prompt ? "Answers the page's 'How many tickets?' prompt; the panel then lists only rows that can be bought in that quantity." : "Chooses a quantity in the page's quantity menu; the panel then lists only rows that can be bought in that quantity.",
           { quantity: [1, 2, 3, 4, 5, 6, 7, 8] });
         const actionable = ready && !prompt;
-        const blocked = prompt ? "Answer the page's 'How many tickets?' prompt first (set_ticket_quantity)." : s.state === "error" ? "The panel shows its error; after mouse input, call open_event_listings again." : "The panel has no listings yet.";
+        const blocked = prompt ? "Answer the page's 'How many tickets?' prompt first (set_ticket_quantity)." : s.state === "error" ? VSL_PANEL_ERROR : "The panel has no listings yet.";
         add("set_listing_sort", actionable && !!c.sort, true, { sort: s.view.sort === "deal_score" ? "lowest_price" : "deal_score" },
           !c.sort ? "The page shows no sort control." : actionable ? "Chooses an entry in the page's sort menu." : blocked, { sort: Object.keys(VSL_SORTS) });
         const zoneNames = s.view.zones.map(z => z.name);
@@ -276,21 +299,21 @@
           { deal_score_min: c.price ? [...VSL_DEAL_SCORES, null] : [], perks: c.perks ? Object.keys(VSL_PERKS) : [], zones: zoneNames });
         const more = s.more_on_page;
         add("show_more_listings", actionable && more, true, {}, more ? "Scrolls the listings panel to its end once so the page loads its next rows." : "The panel has loaded every listing it announces.");
-        const row = rows[win ? win.offset : 0] || rows[0];
+        const row = rows.find(r => r.fees_included && r.price_per_ticket <= 100000);
         const prepare = !!row && s.view.quantity !== null && !prompt;
         add("prepare_ticket_selection", prepare, false,
           row ? { event: s.page.url, listing_id: row.listing_id, quantity: s.view.quantity ?? 1, expected_all_in_price_per_ticket: row.price_per_ticket, expected_price_group_id: s.price_group_id } : null,
-          prepare ? "Re-reads one listing and returns a quote and handoff; selects nothing on the site." : "Needs a listing and a selected quantity.", null,
-          prepare ? null : !row ? "a listing from list_listings" : "a quantity chosen with set_ticket_quantity");
+          prepare ? "Re-reads one listing and returns a quote and handoff; selects nothing on the site." : "Needs a returned listing with a Fees Incl. price and a selected quantity.", null,
+          prepare ? null : !row ? "a returned listing with a supported Fees Incl. price" : "a quantity chosen with set_ticket_quantity");
         return out;
       };
 
       const vslNextSteps = (s, win, actions) => {
-        if (s.state === "error") return [VSL_GATED];
+        if (s.state === "error") return [VSL_PANEL_ERROR];
         if (s.page.quantity_prompt) return ["The page asks 'How many tickets?'. Call set_ticket_quantity with the number of tickets wanted; the panel then lists only rows that can be bought together in that quantity."];
         if (s.state === "loading") return ["The listings panel is still loading; call list_listings again in a few seconds."];
         const steps = [];
-        if (s.view.quantity === null) steps.push("The panel shows every quantity (Any Quantity). For a price for N tickets together, call set_ticket_quantity first.");
+        if (s.view.quantity === null) steps.push("The panel shows no selected quantity. For a price for N tickets together, call set_ticket_quantity first.");
         if (win && win.next_offset !== null) steps.push("More loaded rows: call list_listings with offset " + win.next_offset + ".");
         if (s.more_on_page && actions.some(a => a.tool === "show_more_listings" && a.enabled)) steps.push("The panel announces " + s.announced + " listings and has loaded " + s.rendered + "; show_more_listings loads more.");
         if (s.state === "empty") steps.push("No listings match the page's current filters; widen them with set_listing_filters (clear: true resets them).");
@@ -299,10 +322,18 @@
 
       // Reads the page after it settles and returns { snapshot, envelope }.
       const VSL_WRONG_PAGE = "This is not a Vivid Seats event page. Open one with open_event_listings (an event url from search_events, optionally with a quantity), or navigate to an event URL ending in /production/<id> and call this tool there.";
-      const vslRead = async ({ self, offset = 0, limit = 20, settle_ms = 8000 } = {}) => {
-        const event = vslProductionId() !== null;
-        const settled = event ? await vslSettle({ ms: settle_ms }) : true;
-        const state = vslPanelState();
+      const vslRead = async ({ self, offset = 0, limit = 20, settle_ms = 8000, require_settled = false, expected_path = location.pathname, signal } = {}) => {
+        const onEvent = () => vslProductionId() !== null && location.pathname.replace(/\/$/, "") === expected_path.replace(/\/$/, "");
+        const wrongPage = () => ({ snapshot: null, envelope: vslEmptyEnvelope("wrong_page", VSL_WRONG_PAGE, { offset, limit, next_steps: [VSL_WRONG_PAGE] }) });
+        if (!onEvent()) return wrongPage();
+        signal?.throwIfAborted();
+        const registered = await vslRegisteredTools(self);
+        const settled = await vslSettle({ ms: settle_ms, onEvent, signal });
+        signal?.throwIfAborted();
+        if (!onEvent()) return wrongPage();
+        const observedState = vslPanelState();
+        const changing = !settled && (observedState === "ready" || observedState === "empty");
+        const state = require_settled && changing ? "loading" : observedState;
         const nodes = vslRowNodes();
         const parsed = nodes.map(vslRow);
         const rows = parsed.filter(r => !r.missing);
@@ -312,28 +343,27 @@
         const view = vslView();
         const pg = (/(?:^|;\s*)pgid=(\d{1,6})(?:;|$)/.exec(document.cookie) || [])[1] ?? null;
         const more = announced !== null && nodes.length < announced && !!vslQ('[data-testid="intersection-observer-ref"]');
-        const s = { state, page, view, controls: vslControls(), price_group_id: pg, announced, rendered: nodes.length, more_on_page: more };
-        const listed = event && state === "ready" ? rows : [];
-        const slice = listed.slice(offset, offset + limit).map((r, i) => ({ position: offset + i + 1, ...r }));
-        const win = { offset, limit, returned_rows: slice.length, next_offset: offset + limit < listed.length ? offset + limit : null };
-        const registered = await vslRegisteredTools(self);
-        const actions = event ? vslActions(s, listed, registered, win) : [];
+        const s = { state, page, view, selectedZones: vslSelectedZones(), controls: vslControls(), price_group_id: pg, announced, rendered: nodes.length, more_on_page: more };
+        const listed = state === "ready" ? rows : [];
+        const slice = listed.slice(offset, offset + limit);
+        const win = { offset, limit, returned_rows: slice.length, next_offset: limit > 0 && offset + limit < listed.length ? offset + limit : null };
+        const actions = vslActions(s, slice, registered, win);
         const warnings = [];
-        if (!settled && state !== "loading") warnings.push("The listings panel was still changing when read.");
+        if (changing && settle_ms > 0) warnings.push("The listings panel was still changing when read.");
         if (parsed.length !== rows.length) warnings.push((parsed.length - rows.length) + " loaded row(s) without a listing id, section or price were skipped.");
         if (!pg) warnings.push("The page has no price-group cookie; prepare_ticket_selection then uses the site's default price group.");
         if (view.sort === "unknown") warnings.push("The page's URL names a sort this tool does not know: " + vslParams().get("sort") + ".");
-        const message = state === "error" ? VSL_GATED
-          : state === "loading" ? "The listings panel has not shown listings or a count yet."
+        const message = state === "error" ? VSL_PANEL_ERROR
+          : state === "loading" ? "The listings panel has not finished loading."
           : page.quantity_prompt ? "The page asks 'How many tickets?' over the listings; until it is answered the panel lists every quantity."
           : state === "empty" ? "The listings panel shows 0 listings for the page's current filters."
           : "The listings panel shows " + announced + " listing(s) " + (view.quantity ? "for " + view.quantity + (view.quantity === 8 ? "+" : "") + " ticket(s) together" : "for any quantity") + ", sorted by " + (VSL_SORTS[view.sort]?.label ?? "an unknown order") + "; it has loaded " + nodes.length + ".";
         const envelope = {
-          status: !event ? "wrong_page" : state === "ready" ? "ok" : state === "empty" ? "no_listings" : "not_ready", message: event ? message : VSL_WRONG_PAGE,
+          status: state === "ready" ? "ok" : state === "empty" ? "no_listings" : "not_ready", message,
           page, view,
           results: { state, announced_listings: announced, rendered_rows: nodes.length, skipped_rows: parsed.length - rows.length, offset, limit, returned_rows: win.returned_rows, next_offset: win.next_offset, more_on_page: more },
           listings: slice, price_group_id: pg, warnings,
-          registered_tools: registered, available_actions: actions, next_steps: event ? vslNextSteps(s, win, actions) : [VSL_WRONG_PAGE]
+          registered_tools: registered, available_actions: actions, next_steps: vslNextSteps(s, win, actions)
         };
         return { snapshot: s, envelope };
       };
@@ -342,10 +372,9 @@
       const self = "list_listings";
       const offset = args.offset ?? 0, limit = args.limit ?? 20;
       if (typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(k => !["offset", "limit"].includes(k)) || !Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 50) {
-        const out = await vslRead({ self, limit: 0, settle_ms: 0 });
-        return { ...out.envelope, status: "invalid_input", message: "Pass only offset (an integer from 0) and limit (1–50)." };
+        return vslEmptyEnvelope("invalid_input", "Pass only offset (an integer from 0) and limit (1–50).");
       }
-      return (await vslRead({ self, offset, limit })).envelope;
+      return (await vslRead({ self, offset, limit, signal })).envelope;
     }
   }];
 })()

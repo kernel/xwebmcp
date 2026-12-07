@@ -298,7 +298,7 @@ test("search_events normalizes events, units and price basis", async () => {
   assert.equal(a.production_id, 6001);
   assert.equal(a.url, "https://www.vividseats.com/example-band-tickets-springfield-example-hall-10-10-2099/production/6001");
   assert.deepEqual([a.local_date, a.local_time, a.weekday, a.time_zone, a.start_utc], ["2099-10-10", "19:30", "Saturday", "America/Chicago", "2099-10-11T00:30:00.000Z"]);
-  assert.equal(a.distance_miles, 5, "distance is in meters on the wire");
+  assert.equal(a.distance_miles, null, "a distance needs a search centre");
   assert.deepEqual([a.lowest_all_in_price, a.highest_all_in_price, a.listing_count, a.ticket_count], [55.5, 160, 12, 40]);
   assert.equal(a.pricing_refreshed_at, "2026-10-01T13:00:00.000Z");
   assert.deepEqual(a.venue, { id: 501, name: "Example Hall", city: "Springfield", state: "IL", country_code: "US" });
@@ -380,9 +380,10 @@ test("search_events sends nothing but GET reads to the search and place endpoint
 
 test("search_events accepts the last pages inside the site's 1000-match window", async () => {
   for (const [page, page_size] of [[20, 50], [34, 30], [143, 7], [1000, 1]]) {
-    const h = harness("search_events", { route: p => (p.startsWith("/hermes/api/v1/productions?") ? { status: 200, body: productions([production(6001, "Example Band")], { total: 1000, numberOfPages: Math.ceil(1000 / page_size), page }) } : null) });
+    const h = harness("search_events", { route: p => (p.startsWith("/hermes/api/v1/productions?") ? { status: 200, body: productions([production(6001, "Example Band")], { total: 1200, numberOfPages: Math.ceil(1200 / page_size), page }) } : null) });
     const result = await h.run({ page, page_size });
     assert.equal(result.status, "ok", `${page}/${page_size}`);
+    assert.equal(result.has_more, false);
     assert.equal(h.calls.fetches.length, 1);
   }
 });
@@ -452,8 +453,8 @@ test("search_events never returns search-page results without a filter the calle
     assert.match(refused.error_message, /cannot apply .*no unfiltered results/);
   }
   const result = await harness("search_events", { route: proxy404, pages: searchPage }).run({ query: "band" });
-  assert.equal(result.status, "ok");
-  assert.ok(result.warnings.some(w => /did not apply exclude_parking/.test(w)), "the search page lists parking passes");
+  assert.equal(result.error_kind, "site_error");
+  assert.match(result.error_message, /cannot apply exclude_parking/);
   for (const input of [{ query: "band", location: "Springfield, IL" }, { query: "band", latitude: 39.8, longitude: -89.65 }, { query: "band", page: 2 }, { query: "band", sort: "popular" }, { start_date: "2099-10-01" }]) {
     const other = harness("search_events", { route: proxy404, pages: () => { throw new Error("the search page must not be read for " + JSON.stringify(input)); } });
     assert.equal((await other.run(input)).error_kind, "site_error", JSON.stringify(input));
@@ -462,12 +463,14 @@ test("search_events never returns search-page results without a filter the calle
 
 test("search_events keeps a category the search page has no filter for when every event the page holds is in it", async () => {
   const mixed = [production(6001, "Example Band"), production(6002, "Example Team", { categoryId: 3 })];
-  const page = items => () => ({ html: nextData({ initialAllProductionListParams: { query: "band" }, initialAllProductionListData: productions(items) }) });
-  const held = await harness("search_events", { route: proxy404, pages: page([production(6001, "Example Band"), production(6003, "Example Band")]) }).run({ query: "band", category: "concerts" });
+  const page = (items, total = items.length) => () => ({ html: nextData({ initialAllProductionListParams: { query: "band" }, initialAllProductionListData: productions(items, { total }) }) });
+  const held = await harness("search_events", { route: proxy404, pages: page([production(6001, "Example Band"), production(6003, "Example Band")]) }).run({ query: "band", category: "concerts", exclude_parking: false });
   assert.equal(held.status, "ok");
   assert.deepEqual(held.events.map(e => e.category_id), [2, 2]);
   assert.ok(held.warnings.some(w => /no category filter; every event it holds is in the requested category \(concerts\)/.test(w)));
-  const notHeld = await harness("search_events", { route: proxy404, pages: page(mixed) }).run({ query: "band", category: "concerts" });
+  const partial = await harness("search_events", { route: proxy404, pages: page(mixed.slice(0, 1), 2) }).run({ query: "band", category: "concerts", exclude_parking: false });
+  assert.equal(partial.error_kind, "site_error");
+  const notHeld = await harness("search_events", { route: proxy404, pages: page(mixed) }).run({ query: "band", category: "concerts", exclude_parking: false });
   assert.equal(notHeld.error_kind, "site_error");
   assert.match(notHeld.error_message, /cannot apply category/);
 });
@@ -492,9 +495,19 @@ test("search_events pages by the number of events the site's search page holds w
     pages: p => (p === "/search?searchTerm=band" ? { html: nextData({ initialAllProductionListParams: { query: "band" }, initialAllProductionListData: productions(held, { total: 30 }) }) } : null)
   });
   const text = await searchPage.run({ query: "band", page_size: 20 });
-  assert.ok(text.warnings.some(w => /with page 2, page_size 3 and exclude_parking false, since that page includes parking passes, to continue without a gap/.test(w)), "a search page continues with the same text search, parking passes included as on that page");
+  assert.equal(text.error_kind, "site_error");
+  assert.match(text.error_message, /cannot apply exclude_parking/);
   const withParking = await searchPage.run({ query: "band", page_size: 20, exclude_parking: false });
   assert.ok(withParking.warnings.some(w => /with page 2, page_size 3 to continue without a gap/.test(w)), "nothing to add when parking passes were asked for");
+});
+
+test("search_events requires the same USD price evidence for page and JSON results", async () => {
+  for (const i18n of [null, { to: "USD", applyCurrencyConversion: true }]) {
+    const data = productions([production(6001, "Example Band")], { i18n });
+    const pages = () => ({ html: nextData({ initialAllProductionListData: data }) });
+    const result = await harness("search_events", { route: proxy404, pages }).run({ query: "band", exclude_parking: false });
+    assert.equal(result.error_kind, "site_changed");
+  }
 });
 
 test("search_events passes the caller's signal to its requests and reports a canceled search as canceled", async () => {

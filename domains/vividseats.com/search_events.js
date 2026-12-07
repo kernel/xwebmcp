@@ -3,7 +3,7 @@
   match: { url_patterns: ["https://www.vividseats.com/*"] },
   tool: {
     name: "search_events",
-    description: "Search Vivid Seats (US marketplace, USD) for events by text, place, dates, category, performer, venue or a lowest-price ceiling, using the same JSON search the site's Explore and results pages call. Until the page has had user input such as mouse movement, scrolling or a click, Vivid Seats' bot protection may answer that search with a generic 404; a text search then reads the site's own search page instead (a team, artist or show name opens its page of upcoming events), unless that page cannot apply a requested date, category, performer, venue or price filter, when it returns site_error rather than unfiltered results. Returns the production_id, the event page url (pass it to open_event_listings to read its listings), name, local date and time at the venue, venue, performers, distance from the searched place, listing and ticket counts, and the lowest and highest all-in ticket price the site shows for the event. Prices and counts come from the site's search index, which lags live inventory: an event can show tickets here and none on its page, so treat them as a rough guide and confirm on the event page with list_listings. Results are one page at a time (page, page_size); the site never reports more than 1000 matches. Parking passes are excluded unless exclude_parking is false. Runs inside the current www.vividseats.com page without navigating and reads only; it does not sign in, add to a cart or buy.",
+    description: "Search Vivid Seats (US marketplace, USD) for events by text, place, dates, category, performer, venue or a lowest-price ceiling, using the same JSON search the site's Explore and results pages call. Until the page has had user input such as mouse movement, scrolling or a click, Vivid Seats' bot protection may answer that search with a generic 404; a text search then reads the site's own search page instead (a team, artist or show name opens its page of upcoming events), when the page can honor the requested filters, including the parking exclusion. An unsupported filter returns site_error. Returns the production_id, the event page url (pass it to open_event_listings to read its listings), name, local date and time at the venue, venue, performers, distance from the searched place, listing and ticket counts, and the lowest and highest all-in ticket price the site shows for the event. Prices and counts come from the site's search index, which lags live inventory: an event can show tickets here and none on its page, so treat them as a rough guide and confirm on the event page with list_listings. Results are one page at a time (page, page_size); only the first 1000 matches are accessible. Parking passes are excluded unless exclude_parking is false. Runs inside the current www.vividseats.com page without navigating and reads only; it does not sign in, add to a cart or buy.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -43,7 +43,7 @@
             price_basis: { type: "string", description: "What the prices on each event mean and how fresh they are." },
             page: { type: "integer", minimum: 1 },
             page_size: { type: "integer", minimum: 1 },
-            total: { type: "integer", minimum: 0, description: "Matches the site reports; it stops at 1000." },
+            total: { type: "integer", minimum: 0, description: "Matches the site reports. Only the first 1000 can be paged through." },
             number_of_pages: { type: "integer", minimum: 0 },
             has_more: { type: "boolean", description: "True when a later page exists." },
             observed_at: { type: "string" },
@@ -101,6 +101,18 @@
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   },
   execute: async (input, { signal } = {}) => {
+    // @xwebmcp-inline lib/vividseats-page-path.js
+    // Validate the encoded URL segment while keeping the site's original spelling for record lookups.
+    const vsPageId = (pathname, kind) => {
+      const match = /^\/([A-Za-z0-9._~%-]{1,300})\/(production|venue)\/([1-9]\d{0,11})\/?$/.exec(pathname);
+      if (!match || match[2] !== kind) return null;
+      try {
+        const slug = decodeURIComponent(match[1]);
+        if (slug === "." || slug === ".." || /[/\\?#%\u0000-\u001f\u007f]/.test(slug)) return null;
+      } catch { return null; }
+      return Number(match[3]);
+    };
+    // @xwebmcp-end
     const ORIGIN = "https://www.vividseats.com";
     const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
     const allowed = ["query", "location", "latitude", "longitude", "radius_miles", "start_date", "end_date", "category", "performer_id", "venue_id", "max_lowest_all_in_price", "sort", "exclude_parking", "page", "page_size"];
@@ -201,13 +213,13 @@
         if (endDate) dated.set("endDate", endDate);
         found = await read(found.url.pathname + "?" + dated.toString());
       }
-      if (!found || (found.data.i18n && found.data.i18n.to !== "USD")) return null;
+      if (!found) return null;
       const datesApplied = (!startDate || found.params.startDate === startDate) && (!endDate || found.params.endDate === endDate);
-      // The page has no category filter, but a performer page usually holds one category's events; when every event it
-      // holds is in the requested category, its results are already what the filter would return.
-      const categoryHeld = !!category && found.data.items.length > 0 && found.data.items.every(e => e?.categoryId === { concerts: 2, sports: 3, theater: 4 }[category]);
-      // Results the caller narrowed are never returned unnarrowed; only the default parking exclusion is reported instead.
+      // With no category filter, every matching event must be present to establish the category and total.
+      const categoryHeld = !!category && found.data.items.length === found.data.total && found.data.total > 0 && found.data.items.every(e => e?.categoryId === { concerts: 2, sports: 3, theater: 4 }[category]);
+      // A general search page includes parking unless its own search parameters exclude it.
       const ignored = [
+        excludeParking && !/\/performer\//.test(found.url.pathname) && found.params.excludeParking !== true && "exclude_parking",
         !datesApplied && "start_date/end_date", category && !categoryHeld && "category", checks.performer.value && "performer_id", checks.venue.value && "venue_id",
         checks.ceiling.value && "max_lowest_all_in_price"
       ].filter(Boolean);
@@ -216,15 +228,12 @@
       const size = found.data.total > found.data.items.length ? Math.max(1, Math.min(pageSize, found.data.items.length)) : pageSize;
       const notes = ["Vivid Seats' JSON search answered a generic 404, as it does until the page has had user input, so these results come from the site's own page " + found.url.pathname + ", in its order."];
       if (categoryHeld) notes.push("That page has no category filter; every event it holds is in the requested category (" + category + ").");
-      // The search page is the JSON search by date without the parking exclusion, so it continues only with exclude_parking false.
-      const withParking = excludeParking && !/\/performer\//.test(found.url.pathname);
-      if (withParking) notes.push("That page did not apply exclude_parking; parking passes may be listed as events.");
       // A performer page lists that performer's events, which the JSON search returns for performerId, not for the text.
       const performer = /\/performer\/\d{1,12}$/.test(found.url.pathname) && Number.isInteger(found.params.performerId) ? found.params.performerId : null;
-      const next = "page 2" + (size < pageSize ? ", page_size " + size : "") + (performer ? ", performer_id " + performer + " and no query, since that page lists the performer's events rather than the text search's," : "") + (withParking ? " and exclude_parking false, since that page includes parking passes," : "");
+      const next = "page 2" + (size < pageSize ? ", page_size " + size : "") + (performer ? ", performer_id " + performer + " and no query, since that page lists the performer's events rather than the text search's," : "");
       if (size < pageSize) notes.push("That page holds " + size + " events, fewer than page_size; later pages need the JSON search, so move the mouse over the page or scroll it (a computer action or a Playwright mouse move) and call again with " + next + " to continue without a gap.");
       else if (found.data.total > pageSize) notes.push("Later pages need the JSON search; move the mouse over the page or scroll it (a computer action or a Playwright mouse move) and call again with " + next + " to continue.");
-      return { body: { items: found.data.items, total: found.data.total, numberOfPages: Math.ceil(found.data.total / size), page: 1, i18n: { to: "USD" } }, notes, pageSize: size };
+      return { body: { items: found.data.items, total: found.data.total, numberOfPages: Math.ceil(found.data.total / size), page: 1, i18n: found.data.i18n }, notes, pageSize: size };
     };
 
     try {
@@ -276,7 +285,8 @@
       if (!body.i18n || body.i18n.to !== "USD" || body.i18n.applyCurrencyConversion === true) return fail("site_changed", "Vivid Seats returned prices that need a currency conversion; only USD prices are supported.");
       if (!body.items.length) return { status: "no_results", query: echo(), resolved_location: resolved, observed_at: observedAt, message: "Vivid Seats found no events matching every filter." };
       // Past the last page the site answers with the last page again, which would repeat events under new ranks.
-      if (page > body.numberOfPages || (Number.isInteger(body.page) && body.page !== page)) return { status: "no_results", query: echo(), resolved_location: resolved, observed_at: observedAt, message: "The search has " + body.numberOfPages + " page(s) at page_size " + pageSize + "; page " + page + " is past the last one." };
+      const numberOfPages = Math.min(body.numberOfPages, Math.ceil(1000 / pageSize));
+      if (page > numberOfPages || (Number.isInteger(body.page) && body.page !== page)) return { status: "no_results", query: echo(), resolved_location: resolved, observed_at: observedAt, message: "The search has " + numberOfPages + " page(s) at page_size " + pageSize + "; page " + page + " is past the last one." };
 
       const normalize = (e, index) => {
         if (!e || !Number.isInteger(e.id) || typeof e.name !== "string" || !e.name.trim()) return null;
@@ -284,10 +294,10 @@
         const dateTbd = e.dateTbd === true, timeTbd = e.timeTbd === true;
         const date = dateTbd || !when ? null : when.date;
         const v = e.venue && typeof e.venue === "object" ? e.venue : {};
-        const path = typeof e.webPath === "string" && /^\/[A-Za-z0-9._~%-]{1,300}\/production\/\d{1,12}$/.test(e.webPath) ? e.webPath : null;
+        const path = typeof e.webPath === "string" && vsPageId(e.webPath, "production") === e.id ? e.webPath : null;
         const listings = count(e.listingCount);
         const priced = e.showAip === true && listings !== 0;
-        const distance = Number.isFinite(e.distance) && e.distance >= 0 ? Math.round(e.distance / 1609.344 * 10) / 10 : null;
+        const distance = place && Number.isFinite(e.distance) && e.distance >= 0 ? Math.round(e.distance / 1609.344 * 10) / 10 : null;
         return {
           rank: (page - 1) * pageSize + index + 1, production_id: e.id, name: str(e.name, 200) ?? "Untitled event", url: path ? ORIGIN + path : null,
           local_date: date, local_time: dateTbd || timeTbd || !when ? null : when.time,
@@ -302,13 +312,13 @@
           pricing_refreshed_at: instant(e.lastPricingRefresh)
         };
       };
-      const pageItems = body.items.slice(0, pageSize);
+      const pageItems = body.items.slice(0, Math.min(pageSize, 1000 - (page - 1) * pageSize));
       const events = pageItems.map(normalize).filter(Boolean);
       if (!events.length) return fail("site_changed", "Vivid Seats returned events without the expected id and name fields.");
       const warnings = fallback ? [...fallback.notes] : [];
       if (events.length < pageItems.length) warnings.push((pageItems.length - events.length) + " result(s) without an id or name were skipped.");
       if (!fallback && body.items.length > pageSize) warnings.push("The site returned more than page_size results; only the requested page size is shown.");
-      if (body.total >= 1000) warnings.push("The site reports at most 1000 matches; narrow the search to reach events beyond them.");
+      if (body.total >= 1000) warnings.push("Only the first 1000 matches are accessible; narrow the search to reach events beyond them.");
       if (checks.ceiling.value && events.some(e => e.listing_count === 0)) warnings.push("Some events under the price ceiling have no listings (listing_count 0); the site's price filter keeps them.");
       const beyond = place ? events.filter(e => e.distance_miles !== null && e.distance_miles > radius + 0.05).length : 0;
       if (beyond) warnings.push(beyond + " event(s) are farther than radius_miles; the site's radius is approximate, so filter on distance_miles when a hard limit matters.");
@@ -318,7 +328,7 @@
       return {
         status: "ok", query: echo(), resolved_location: resolved, currency: "USD",
         price_basis: "Prices are per ticket in USD as the site's search index shows them. Included fees and VAT vary by event; the event page's listings show prices with the site's 'Fees Incl.' mark, not a final checkout total. The index refreshes periodically (pricing_refreshed_at) and can differ from the event page; list_listings reads the page's live listings.",
-        page, page_size: pageSize, total: body.total, number_of_pages: body.numberOfPages, has_more: page < body.numberOfPages, observed_at: observedAt, warnings, events
+        page, page_size: pageSize, total: body.total, number_of_pages: numberOfPages, has_more: page < numberOfPages, observed_at: observedAt, warnings, events
       };
     } catch {
       if (signal?.aborted) return fail("canceled", "The search was canceled.");

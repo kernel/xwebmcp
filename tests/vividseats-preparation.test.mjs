@@ -82,7 +82,8 @@ function harness(name, options = {}) {
       if (page && options.redirected) return { type: "opaqueredirect", status: 0, ok: false, text: async () => "" };
       if (options.changeGroup && calls.length === 2) document.cookie = "pgid=21";
       const json = path.startsWith("/hermes/api/v1/listings?");
-      const data = json ? inventory : path === eventPath ? (options.eventData ?? eventData) : path === venuePath ? (options.venueData ?? venueData) : null;
+      const eventPage = path === eventPath || path === event?.webPath?.replace(/\/$/, "");
+      const data = json ? inventory : eventPage ? (options.eventData ?? eventData) : path === venuePath ? (options.venueData ?? venueData) : null;
       assert.ok(data, "unexpected request: " + path);
       if (json && options.listingsError) return { status: 404, ok: false, text: async () => JSON.stringify({ error: options.listingsError }) };
       const status = options.http ?? 200;
@@ -188,6 +189,13 @@ for (const flag of ["dateTbd", "timeTbd"]) {
 for (const event of [null, { ...fakeEvent, id: 6002 }, { ...fakeEvent, webPath: "/other/production/6001" }, { ...fakeEvent, venue: null }, { ...fakeEvent, name: "" }]) {
   test("get_event: wrong/missing identity is site_changed", async () => assert.equal((await harness("get_event", { event }).run({ event: eventUrl })).error_kind, "site_changed"));
 }
+test("get_event and preparation read the same percent-encoded event slug", async () => {
+  const path = "/caf%C3%A9-tickets/production/6001";
+  const options = { event: { ...fakeEvent, webPath: path + "/" } };
+  assert.equal((await harness("get_event", options).run({ event: origin + path })).status, "ok");
+  assert.equal((await harness("prepare_ticket_selection", options).run({ ...preparedInput, event: origin + path })).status, "prepared");
+});
+
 test("get_event: bounded performer and restriction text", async () => {
   const out = await harness("get_event", { event: { ...fakeEvent, name: "x".repeat(400), seatRestrictions: "x".repeat(2000), performers: Array(100).fill({ id: 1, name: "x".repeat(400) }) } }).run({ event: eventUrl });
   assert.equal(out.event.performers.length, 10);

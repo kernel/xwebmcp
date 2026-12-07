@@ -76,6 +76,18 @@
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   },
   execute: async (input, context) => {
+    // @xwebmcp-inline lib/vividseats-page-path.js
+    // Validate the encoded URL segment while keeping the site's original spelling for record lookups.
+    const vsPageId = (pathname, kind) => {
+      const match = /^\/([A-Za-z0-9._~%-]{1,300})\/(production|venue)\/([1-9]\d{0,11})\/?$/.exec(pathname);
+      if (!match || match[2] !== kind) return null;
+      try {
+        const slug = decodeURIComponent(match[1]);
+        if (slug === "." || slug === ".." || /[/\\?#%\u0000-\u001f\u007f]/.test(slug)) return null;
+      } catch { return null; }
+      return Number(match[3]);
+    };
+    // @xwebmcp-end
     // @xwebmcp-inline lib/vividseats-records.js
     // Vivid Seats public records shared by get_event, get_venue and prepare_ticket_selection: which event or venue page a
     // URL names, the server-rendered record that page carries, and its event and venue fields. Reads never navigate, and
@@ -96,9 +108,7 @@
       try { url = new URL(value.trim()); } catch { return { error: vsFail("invalid_input", type + " must be a full https URL from the site.") }; }
       if (url.protocol !== "https:" || url.username || url.password || url.port) return { error: vsFail("invalid_input", "Use an https URL without credentials or a custom port.") };
       if (!["www.vividseats.com", "vividseats.com"].includes(url.hostname)) return { error: vsFail("unsupported_host", "Only the Vivid Seats marketplace is supported.") };
-      const pattern = type === "event" ? /^\/[A-Za-z0-9._~-]{1,300}\/production\/(\d{1,12})\/?$/ : /^\/[A-Za-z0-9._~-]{1,300}\/venue\/(\d{1,12})\/?$/;
-      const match = pattern.exec(url.pathname);
-      const id = match ? vsPositiveId(Number(match[1])) : null;
+      const id = vsPageId(url.pathname, type === "event" ? "production" : "venue");
       if (!id) return { error: vsFail("invalid_input", "Use the site's /<slug>/" + (type === "event" ? "production" : "venue") + "/<id> URL.") };
       return { id, path: url.pathname.replace(/\/$/, "") };
     };
@@ -149,7 +159,7 @@
     };
     const vsEvent = (e, target) => {
       const eventVenue = vsVenue(e?.venue);
-      if (!e || e.id !== target.id || !vsClean(e.name) || !eventVenue || e.webPath !== target.path) return null;
+      if (!e || e.id !== target.id || !vsClean(e.name) || !eventVenue || (e.webPath !== target.path && e.webPath !== target.path + "/")) return null;
       const pending = value => typeof value === "string" && /\bTBD\b|to be (announced|determined)/i.test(value);
       const dateTbd = e.dateTbd === true || pending(e.formattedDate?.date), timeTbd = e.timeTbd === true || pending(e.formattedDate?.time);
       const local = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(:\d{2})?(Z|[+-]\d{2}:\d{2})(?:\[([A-Za-z0-9_\/+-]{1,64})\])?$/.exec(e.localDate || "");
@@ -189,7 +199,7 @@
       const data = response.data;
       const items = data.props?.pageProps?.initialVenueData?.items;
       if (data.page !== "/[slug]/venue/[id]" || !Array.isArray(items)) return vsFail("site_changed", "The response is not a public venue record.");
-      const matches = items.filter(v => v && v.id === target.id && v.webPath === target.path);
+      const matches = items.filter(v => v && v.id === target.id && (v.webPath === target.path || v.webPath === target.path + "/"));
       const details = matches.length === 1 ? vsVenue(matches[0]) : null;
       if (!details) return vsFail("site_changed", "The venue record does not uniquely match the requested URL.");
       if (signal?.aborted) return vsFail("canceled", "The read was canceled.");
