@@ -131,10 +131,27 @@
   },
   "execute": async (input, context) => {
     // @xwebmcp-inline lib/aa-results-state.js
-    const aaSearchNotice = (visible) => {
+    const aaText = (e) => (e?.textContent ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    const aaValidDate = (date) => /^20\d{2}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+    // "$286" -> 286 with symbol "$"; award "16.1K" -> 16100 and "12,500" -> 12500 miles, computed from the digits so
+    // that no floating-point product decides whether a mileage is whole.
+    const aaAmount = (raw, miles, invalid = "Invalid fare amount") => {
+      const m = miles ? raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i) : raw.match(/^([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
+      if (!m) throw Error(invalid);
+      let value;
+      if (miles) {
+        const [whole, fraction = ""] = m[1].replaceAll(",", "").split(".");
+        if (fraction && !m[2]) throw Error(invalid);
+        value = m[2] ? Number(whole) * 1000 + Number(fraction.padEnd(3, "0")) : Number(whole);
+      } else value = Number(m[2].replaceAll(",", ""));
+      if (!Number.isFinite(value) || value <= 0 || value > 100000000) throw Error(invalid);
+      return { value, symbol: miles ? null : m[1].trim() };
+    };
+    const aaVisible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
+    const aaSearchNotice = () => {
       let empty = false;
       for (const el of document.querySelectorAll("[role=alert],.error,.error-message,.message,.no-results h2")) {
-        if (!visible(el)) continue;
+        if (!aaVisible(el)) continue;
         const text = el.textContent.trim();
         if (!text) continue;
         if (/our system is having trouble|something went wrong|unable to process|invalid (?:airport|date)/i.test(text)) return "error";
@@ -143,78 +160,47 @@
       }
       return empty ? "empty" : null;
     };
-    const aaResultsState = (visible, countPattern) => {
+    const aaReadResults = (expected) => {
+      const notice = aaSearchNotice();
+      if (notice === "error") return { kind: "error" };
       const loading = (root) => {
         const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
         for (const marker of markers) {
-          if (!visible(marker)) continue;
+          if (!aaVisible(marker)) continue;
           const { width, height } = marker.getBoundingClientRect();
           if (width > 0 && height > 0) return true;
         }
         return [...root.querySelectorAll("*")].some(e => e.shadowRoot && loading(e.shadowRoot));
       };
-      if (document.readyState !== "complete" || loading(document)) return { loading: true };
-      const counts = [...document.querySelectorAll(".result-count")].filter(visible).map(e => {
-        const match = e.textContent.trim().match(countPattern);
+      if (document.readyState !== "complete" || loading(document)) return { kind: "loading" };
+      const counts = [...document.querySelectorAll(".result-count")].filter(aaVisible).map(e => {
+        const match = e.textContent.trim().match(/^(\d+|\d{1,3}(?:,\d{3})+)\s+results?$/i);
         return match ? Number(match[1].replaceAll(",", "")) : null;
       });
       const total = counts[0] ?? null;
-      if (counts.some(n => n !== total)) return { loading: true };
-      if (total === 0) {
-        const offered = 'button.btn-flight:not([disabled]):not([aria-disabled="true"]) .per-pax-amount';
-        const prices = document.querySelectorAll(`.flight-row ${offered}, .slice-details ${offered}`);
-        if ([...prices].some(e => visible(e) && e.textContent.trim())) return { loading: true };
-      }
-      return { loading: false, total };
-    };
-    // @xwebmcp-end
-    // @xwebmcp-inline lib/aa-choose-flights.js
-    // American's outbound choose-flights page model shared by get_fare_options and prepare_itinerary: the page
-    // checks, the displayed cash and award amounts, and the enabled fares of up to 100 available flights. Reading never clicks.
-    const aaFail = (status, message) => ({ status, message });
-    const aaText = (e) => (e?.textContent ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
-    const aaValidDate = (date) => /^20\d{2}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
-    const aaPageFailure = () => {
-      if (location.origin !== "https://www.aa.com" && location.origin !== "https://login.aa.com") return aaFail("wrong_page", "Open the outbound choose-flights page on https://www.aa.com first.");
-      if (/access denied|challenge validation/i.test(document.title) || document.querySelector('iframe[src*="challenge-assets"]')) return aaFail("blocked", "American is showing a human-verification or access-denied page; no availability conclusion was made.");
-      if (/too many requests/i.test(document.title)) return aaFail("rate_limited", "American is showing a rate limit. Do not retry automatically.");
-      if (location.origin === "https://login.aa.com" || /\/loyalty\/login/.test(location.pathname)) return aaFail("login_required", "The current page requires manual sign-in. No account data was read.");
-      if (location.pathname !== "/booking/choose-flights/1") return aaFail("wrong_page", "Run search_flights or manually open outbound choose-flights results first. This tool never navigates.");
-      return null;
-    };
-    // "$286" -> 286 with symbol "$"; award "16.1K" -> 16100 and "12,500" -> 12500 miles, computed from the digits so
-    // that no floating-point product decides whether a mileage is whole.
-    const aaAmount = (raw, miles) => {
-      const m = miles ? raw.match(/^((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,3})?)\s*(K)?$/i) : raw.match(/^([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u);
-      if (!m) throw Error("Unrecognized fare amount");
-      let value;
-      if (miles) {
-        const [whole, fraction = ""] = m[1].replaceAll(",", "").split(".");
-        if (fraction && !m[2]) throw Error("Invalid fare amount");
-        value = m[2] ? Number(whole) * 1000 + Number(fraction.padEnd(3, "0")) : Number(whole);
-      } else value = Number(m[2].replaceAll(",", ""));
-      if (!Number.isFinite(value) || value <= 0 || value > 100000000) throw Error("Invalid fare amount");
-      return { value, symbol: miles ? null : m[1].trim() };
-    };
-    const aaVisible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
-    const aaReadOptions = () => {
-      if (aaSearchNotice(aaVisible) === "error") return { failure: aaFail("error", "American reported a search error. No availability conclusion was made.") };
-      const state = aaResultsState(aaVisible, /^([\d,]+)\s+results?$/i);
-      if (state.loading) return { failure: aaFail("loading", "American is updating the results. Wait for the page to finish loading before reading fares.") };
-      if (state.total === null) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
-      if (state.total === 0) return { failure: aaFail("no_results", "The site explicitly reports zero flight results.") };
+      if (counts.some(n => n !== total)) return { kind: "loading" };
+      const empty = total === 0 || notice === "empty";
+      if (empty) {
+        const prices = document.querySelectorAll(".flight-row .per-pax-amount, .slice-details .per-pax-amount");
+        if (total > 0 || [...prices].some(e => aaVisible(e) && aaText(e) && !e.closest?.('button[disabled], button[aria-disabled="true"]'))) return { kind: "loading" };
+      } else if (total === null) return { kind: "unknown_count" };
       const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')].filter(aaVisible);
-      if (dates.length !== 1) return { failure: aaFail("site_changed", "Exactly one selected departure date is required for an unambiguous preview.") };
-      const departure_date = dates[0].id.slice(9);
-      if (!aaValidDate(departure_date)) return { failure: aaFail("site_changed", "The selected departure date is invalid.") };
+      const selected = dates.length === 1 ? dates[0] : null;
+      const departure_date = selected?.id.slice(9);
+      if (!departure_date || !aaValidDate(departure_date) || (expected && departure_date !== expected.departDate)) return { kind: "unconfirmed_date" };
+      if (empty) return { kind: "no_results" };
       const awardRows = [...document.querySelectorAll(".flight-row")].filter(aaVisible);
       const award = awardRows.length > 0;
+      if (expected && award !== (expected.pay_with === "miles")) return { kind: "loading" };
       const rows = award ? awardRows : [...document.querySelectorAll(".slice-details")].filter(aaVisible);
-      if (!rows.length) return { failure: aaFail("site_changed", "No outbound flight rows have rendered.") };
-      const options = [];
-      let pricedRows = 0, remaining_rows = 0;
+      if (!rows.length) return { kind: "missing_rows" };
+      return { kind: "results", total, departure_date, award, selected, ...aaReadRows(rows, award, departure_date) };
+    };
+    const aaReadRows = (rows, award, departure_date) => {
+      const flights = [];
+      let remaining_rows = 0;
       for (const [row_index, row] of rows.entries()) {
-        if (pricedRows === 100) {
+        if (flights.length === 100) {
           remaining_rows = rows.length - row_index;
           break;
         }
@@ -226,7 +212,7 @@
         if (!buttons.length) continue;
         if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
         const origin = displayed(row, ".origin .city-code"), destination = displayed(row, ".destination .city-code");
-        const flight_numbers = [...row.querySelectorAll(".flight-number")].map(aaText);
+        const flight_numbers = [...row.querySelectorAll(".flight-number")].filter(aaVisible).map(aaText);
         const time = (selector) => {
           const raw = displayed(row, selector), m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
           if (!m || +m[1] < 1 || +m[1] > 12) throw Error("Missing flight time");
@@ -239,15 +225,16 @@
         const duration = displayed(row, ".duration"), hours = duration.match(/(\d+)h/), minutes = duration.match(/(\d+)m/);
         const duration_minutes = Number(hours?.[1] ?? 0) * 60 + Number(minutes?.[1] ?? 0);
         const stopsText = displayed(row, ".stops"), stops = /Nonstop/i.test(stopsText) ? 0 : Number(stopsText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
-        const modes = [...row.querySelectorAll(".transportation-type")].map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
+        const modes = [...row.querySelectorAll(".transportation-type")].filter(aaVisible).map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
         const transport_types = award && !modes.length ? flight_numbers.map(() => "unknown") : modes;
         if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || duration_minutes < 1 || duration_minutes > 10000) throw Error("Incomplete flight row");
+        const fares = [];
         for (const { fare_index, button, raw } of buttons) {
           const fare_label = aaText(button.querySelector(award ? ".hidden-product-type" : ".hidden-product-group"));
           const basisText = aaText(button.querySelector(award ? ".trip-type" : ".a11y-drawer-button-text"));
           const trip_type = /Round trip/i.test(basisText) ? "round_trip" : /One way/i.test(basisText) ? "one_way" : null;
           if (!fare_label || fare_label.length > 80 || !trip_type || (!award && !/per person/i.test(basisText))) throw Error("Unrecognized fare basis");
-          const parsed = aaAmount(raw, award);
+          const parsed = aaAmount(raw, award, `Row ${row_index + 1}: unrecognized ${award ? "award" : "fare"} format`);
           const addon = award ? displayed(button, ".per-pax-addon").match(/^\+\s*([\p{Sc}A-Z]{1,5})\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?)$/u) : null;
           if (award && !addon) throw Error("Missing award taxes");
           const tax_amount = addon ? Number(addon[2].replaceAll(",", "")) : null;
@@ -259,11 +246,38 @@
             amount: parsed.value, currency_symbol: award ? addon[1].trim() : parsed.symbol, tax_amount,
             per_person: true, price_is_from: !award
           };
-          options.push({ key: JSON.stringify({ row_index, fare_index, ...option }), option });
+          fares.push({ fare_index, option });
         }
-        pricedRows++;
+        const operating_airlines = [...row.querySelectorAll(".operated-by")].filter(aaVisible).map(e => aaText(e).slice(0, 100)).filter(Boolean).slice(0, 6);
+        flights.push({ row_index, fares, operating_airlines });
       }
-      return { departure_date, award, selected: dates[0], options, remaining_rows };
+      return { flights, remaining_rows };
+    };
+    // @xwebmcp-end
+    // @xwebmcp-inline lib/aa-choose-flights.js
+    const aaFail = (status, message) => ({ status, message });
+    const aaPageFailure = () => {
+      if (location.origin !== "https://www.aa.com" && location.origin !== "https://login.aa.com") return aaFail("wrong_page", "Open the outbound choose-flights page on https://www.aa.com first.");
+      if (/access denied|challenge validation/i.test(document.title) || document.querySelector('iframe[src*="challenge-assets"]')) return aaFail("blocked", "American is showing a human-verification or access-denied page; no availability conclusion was made.");
+      if (/too many requests/i.test(document.title)) return aaFail("rate_limited", "American is showing a rate limit. Do not retry automatically.");
+      if (location.origin === "https://login.aa.com" || /\/loyalty\/login/.test(location.pathname)) return aaFail("login_required", "The current page requires manual sign-in. No account data was read.");
+      if (location.pathname !== "/booking/choose-flights/1") return aaFail("wrong_page", "Run search_flights or manually open outbound choose-flights results first. This tool never navigates.");
+      return null;
+    };
+    const aaReadOptions = () => {
+      const result = aaReadResults();
+      switch (result.kind) {
+        case "loading": return { failure: aaFail("loading", "American is updating the results. Wait before reading fares.") };
+        case "error": return { failure: aaFail("error", "American reported a search error. No availability conclusion was made.") };
+        case "no_results": return { failure: aaFail("no_results", "The site explicitly reports no flight results.") };
+        case "unconfirmed_date": return { failure: aaFail("site_changed", "Could not identify the selected departure date.") };
+        case "unknown_count": return { failure: aaFail("site_changed", "The results count is missing or unrecognized.") };
+        case "missing_rows": return { failure: aaFail("site_changed", "No outbound flight rows have rendered.") };
+      }
+      const options = result.flights.flatMap(({ row_index, fares }) => fares.map(({ fare_index, option }) => ({
+        key: JSON.stringify({ row_index, fare_index, ...option }), option
+      })));
+      return { ...result, options };
     };
     const aaOptionId = async ({ key }) => {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));

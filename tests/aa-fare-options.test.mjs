@@ -769,3 +769,46 @@ test("hidden calendar buttons neither duplicate dates nor count toward the limit
   assert.equal(listed.status, "ok");
   assert.deepEqual(listed.calendar, original);
 });
+
+for (const award of [false, true]) test(`search, list and preview agree on the same ${award ? "award" : "cash"} results document`, async () => {
+  const search = searchHarness(award);
+  const mode = award ? "flt-times" : "time";
+  const button = (amount, label) => `<button class="btn-flight"><span class="per-pax-amount">${amount}</span>${award
+    ? `<span class="per-pax-addon">+ $5.60</span><span class="hidden-product-type">${label}</span><span class="trip-type">One way</span>`
+    : `<span class="hidden-product-group">${label}</span><span class="a11y-drawer-button-text">One way, per person</span>`}</button>`;
+  const doc = new Document(`<div id="weeklyCarousel"><button class="selected-slide" id="carousel-${search.input.departDate}"></button></div>
+    <span class="result-count">1 result</span><h2 role="alert" hidden>No flights found</h2>
+    <div class="${award ? "flight-row" : "slice-details"}">
+      <div class="origin"><span class="city-code">DFW</span><span class="${mode}">5:00 AM</span></div>
+      <div class="destination"><span class="city-code">ORD</span><span class="${mode}">7:30 AM</span></div>
+      <div hidden><span class="flight-number">AA 5678</span><span class="transportation-type"><i class="bus"></i></span></div>
+      <span class="flight-number">AA 1234</span><span class="transportation-type"><i class="plane"></i></span>
+      <span class="duration">2h 30m</span><span class="stops">Nonstop</span>
+      ${button(award ? "30K" : "$500", "Business")}${button(award ? "10K" : "$200", "Main")}</div>`);
+  search.resultsDocument.querySelectorAll = doc.querySelectorAll.bind(doc);
+  const p = page();
+  p.globals.document = doc;
+  const listed = await p.run("get_fare_options", {});
+  assert.equal(listed.total_options, 2);
+  const option = listed.options[1];
+  assert.deepEqual(option.flight_numbers, ["AA 1234"]);
+  assert.deepEqual(option.transport_types, ["flight"]);
+  const preview = () => p.run("prepare_itinerary", { option_id: option.option_id });
+  assert.deepEqual((await preview()).option, option);
+
+  const notice = doc.querySelector("h2");
+  notice.removeAttribute("hidden");
+  assert.equal((await p.run("get_fare_options", {})).status, "loading");
+  assert.equal((await preview()).status, "loading");
+  let waits = 0;
+  search.globals.waitMs = async () => { assert.equal(++waits, 1); notice.setAttribute("hidden", ""); };
+  const result = await search.def.execute(search.input);
+  assert.equal(waits, 1);
+  assert.equal(result.status, "ok");
+  const [flight] = plain(result.flights);
+  assert.deepEqual(flight.flightNumbers, option.flight_numbers);
+  assert.deepEqual(flight.transportTypes, option.transport_types);
+  assert.equal(flight.price.amount ?? flight.price.miles, option.amount);
+  assert.equal(flight.price.fareLabel ?? flight.price.fare_label, option.fare_label);
+  assert.equal(flight.price.tax_amount ?? null, option.tax_amount);
+});
