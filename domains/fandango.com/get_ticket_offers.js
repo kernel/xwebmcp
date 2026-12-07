@@ -238,7 +238,10 @@
                     "maxLength": 40
                   },
                   "area_code": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "maxLength": 40
                   },
                   "type": {
@@ -323,9 +326,7 @@
                 "site_error",
                 "showtime_unavailable",
                 "ambiguous_showtime",
-                "general_admission",
-                "selection_unavailable",
-                "price_unavailable"
+                "general_admission"
               ]
             },
             "error_message": {
@@ -400,7 +401,7 @@
       for (const m of vm.movies) {
         if (String(m?.id) !== input.movie_id || !fdText(m.title)) continue;
         for (const v of Array.isArray(m.variants) ? m.variants : []) {
-          if (v?.filmFormatHeader !== input.format) continue;
+          if (fdText(v?.filmFormatHeader, 100) !== fdText(input.format, 100)) continue;
           for (const g of Array.isArray(v.amenityGroups) ? v.amenityGroups : []) for (const s of Array.isArray(g?.showtimes) ? g.showtimes : []) {
             if (s?.ticketingDate !== input.date + "+" + input.local_time || (input.showtime_id !== undefined && s.id !== input.showtime_id)) continue;
             matches.push({ movie: m, group: g, show: s });
@@ -437,11 +438,14 @@
       });
       if (new Set(areas.map(a => a.area_code)).size !== areas.length) throw { kind: "site_changed" };
       const seats = map.seats.map(s => {
-        if (!fdCode(s?.id) || !fdCode(s.areaCode) || !areas.some(a => a.area_code === s.areaCode) || typeof s.status !== "string" || !s.status || s.status.length > 10 || !fdCode(s.type)) throw { kind: "site_changed" };
+        if (!fdCode(s?.id) || typeof s.status !== "string" || !s.status || s.status.length > 10 || !fdCode(s.type)) throw { kind: "site_changed" };
+        const status = s.status === "A" ? "available" : ["O", "R", "X"].includes(s.status) ? "unavailable" : "unknown";
+        const emptyArea = s.areaCode === "" || s.areaCode === null || s.areaCode === undefined;
+        if (emptyArea ? status !== "unavailable" : (!fdCode(s.areaCode) || !areas.some(a => a.area_code === s.areaCode))) throw { kind: "site_changed" };
         const blockId = s.seatBlockId;
         if (blockId !== undefined && blockId !== null && blockId !== "" && (!fdCode(blockId) || !map.seatBlocks.some(b => b.id === blockId))) throw { kind: "site_changed" };
-        if (s.sellIndividuallyWithinSeatBlock !== undefined && typeof s.sellIndividuallyWithinSeatBlock !== "boolean") throw { kind: "site_changed" };
-        return { seat_id: s.id, area_code: s.areaCode, type: blockId ? "linked" : s.type, status: s.status === "A" ? "available" : ["O", "R", "X"].includes(s.status) ? "unavailable" : "unknown", site_status: s.status };
+        if (s.sellIndividuallyWithinSeatBlock !== undefined && s.sellIndividuallyWithinSeatBlock !== null && typeof s.sellIndividuallyWithinSeatBlock !== "boolean") throw { kind: "site_changed" };
+        return { seat_id: s.id, area_code: emptyArea ? null : s.areaCode, type: blockId ? "linked" : s.type, status, site_status: s.status };
       });
       if (new Set(seats.map(s => s.seat_id)).size !== seats.length) throw { kind: "site_changed" };
       return { areas, seats, maxTicketLimit: map.maxTicketLimit, hasSurcharges: map.surcharges.length > 0 };

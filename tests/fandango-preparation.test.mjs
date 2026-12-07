@@ -84,7 +84,7 @@ test("list_movies: pagination, allowlisted links and no-results; malformed shape
   let h = harness("list_movies"); let r = await h.run({ list: "coming_soon", page: 2, page_size: 1 });
   assert.equal(r.next_page, 3); assert.match(h.calls[0].path, /comingSoon\?page=2&pageSize=1$/); assert.equal(r.movies[0].url, movieRecord().url); assert.doesNotMatch(JSON.stringify(r), /NEVER_RETURN|private|isFavorite/);
   r = await harness("list_movies", { catalog: [] }).run({ list: "now_playing" }); assert.deepEqual([r.status, r.next_page], ["no_results", null]);
-  for (const body of [{}, [null], [{ ...catalog()[0], mopLink: "https://elsewhere.example/movie-100001/movie-overview" }], [{ ...catalog()[0], id: "x" }]]) assert.equal((await harness("list_movies", { catalog: body }).run({ list: "now_playing" })).error_kind, "site_changed");
+  for (const body of [{}, [null], [{ ...catalog()[0], mopLink: "https://elsewhere.example/movie-100001/movie-overview" }], [{ ...catalog()[0], id: "x" }], [{ ...catalog()[0], id: "[" }]]) assert.equal((await harness("list_movies", { catalog: body }).run({ list: "now_playing" })).error_kind, "site_changed");
   for (const bad of [{ list: "now_playing", page: null }, { list: "now_playing", page_size: 0 }, { list: "now_playing", page: 101 }]) { h = harness("list_movies"); assert.equal((await h.run(bad)).error_kind, "invalid_input"); assert.equal(h.calls.length, 0); }
 });
 test("get_movie: bounded structured record from inert HTML, optional data, no account or raw HTML", async () => {
@@ -171,4 +171,22 @@ test("get_ticket_offers pages the whole seat map with seat_offset, and prepare_t
   const plan = await harness("prepare_ticket_plan", { map: big }).run({ ...proposal, seat_ids: ["S260", "S261"] });
   assert.equal(plan.status, "prepared"); assert.deepEqual(plan.proposed_seat_ids, ["S260", "S261"]);
   assert.equal((await harness("get_ticket_offers").run({ ...selection, seat_offset: -1 })).error_kind, "invalid_input");
+});
+
+test("occupied seats with empty areaCode, null sellIndividuallyWithinSeatBlock and padded format headers work without weakening available-seat checks", async () => {
+  const m = map();
+  m.seats[3] = { id: "A4", type: "standard", areaCode: "", status: "O", sellIndividuallyWithinSeatBlock: null };
+  const d = day();
+  d.viewModel.movies[0].variants[0].filmFormatHeader = " Standard ";
+  const offers = await harness("get_ticket_offers", { day: d, map: m }).run(selection);
+  assert.equal(offers.status, "ok");
+  assert.deepEqual(offers.seats[3], { seat_id: "A4", area_code: null, type: "standard", status: "unavailable", site_status: "O" });
+  const plan = await harness("prepare_ticket_plan", { day: d, map: m }).run(proposal);
+  assert.equal(plan.status, "prepared");
+  assert.equal((await harness("prepare_ticket_plan", { day: d, map: m }).run({ ...proposal, tickets: [{ area_code: "reserve", ticket_code: "adult", quantity: 1 }], seat_ids: ["A4"] })).error_kind, "selection_unavailable");
+  for (const mutate of [x => { x.seats[0].areaCode = ""; }, x => { x.seats[4].areaCode = ""; }, x => { x.seats[3].status = "O"; x.seats[3].areaCode = "unknown"; }]) {
+    const bad = map(); mutate(bad);
+    assert.equal((await harness("get_ticket_offers", { map: bad }).run(selection)).error_kind, "site_changed");
+    assert.equal((await harness("prepare_ticket_plan", { map: bad }).run(proposal)).error_kind, "site_changed");
+  }
 });

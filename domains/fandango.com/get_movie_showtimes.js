@@ -163,7 +163,7 @@
         date = calendar.selected;
         res = await api(groupingsPath(date));
       }
-      const stop = blocked(res);
+      const stop = blocked(res) || (calendar.error && ["challenge", "rate_limited"].includes(calendar.error.error_kind) ? calendar.error : null);
       if (stop) return stop;
       if (res.status >= 400 || !res.body) return fail("site_error", "Fandango's showtimes returned HTTP " + res.status + (res.body ? " with an unexpected response shape." : " with a non-JSON body."));
       const list = res.body.theaterShowtimes?.theaters;

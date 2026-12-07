@@ -213,8 +213,9 @@
       if (!Array.isArray(data) || data.length > pageSize) return fail("site_changed", "Fandango's catalog is not the expected bounded list.");
       const movies = data.map(m => {
         const id = String(m?.id ?? "");
+        if (!/^\d{1,9}$/.test(id) || !text(m?.title)) return null;
         const url = pageUrl(m?.mopLink, new RegExp("-" + id + "/movie-overview/?$"));
-        if (!/^\d{1,9}$/.test(id) || !text(m?.title) || !url) return null;
+        if (!url) return null;
         return { movie_id: id, title: text(m.title), url, release_date: isDate(m.releaseDateQueryParam) ? m.releaseDateQueryParam : null, rating: text(m.rating, 30), genres: Array.isArray(m.genres) ? m.genres.map(g => text(g, 100)).filter(Boolean).slice(0, 12) : [] };
       });
       if (movies.some(m => !m)) return fail("site_changed", "A catalog item lacks a matching id, title or safe movie URL.");

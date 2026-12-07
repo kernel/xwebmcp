@@ -619,3 +619,10 @@ for (const [name, input] of [["search", { query: "example" }], ["search_theaters
     assert.ok(h.calls.fetches[0].init.signal.any.includes(signal), "the request carries the caller's signal");
   });
 }
+
+test("get_movie_showtimes surfaces challenge and rate_limited from movieCalendar even when date is supplied", async () => {
+  for (const [status, kind] of [[403, "challenge"], [429, "rate_limited"]]) {
+    const r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/movieCalendar/") ? { status, body: {} } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
+    assert.deepEqual([r.status, r.error_kind], ["error", kind]);
+  }
+});
