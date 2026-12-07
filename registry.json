@@ -2465,9 +2465,9 @@
       "kind": "page",
       "namespace": "ipwho.is",
       "url_patterns": [
-        "https://ipwho.is/*",
-        "https://*.ipwho.is/*"
+        "https://ipwho.is/*"
       ],
+      "url_patterns_reason": "The free IP lookup endpoint is on the apex host. Matching that origin keeps the response body and Retry-After header readable from the page.",
       "status": "draft",
       "last_verified": null,
       "notes": "One free-endpoint lookup per call for a validated IPv4/IPv6 address or browser egress, with a 16 KiB response limit, a 10 s timeout and a per-document cooldown after HTTP 429. No retries, proactive quota budget or caller cancellation handling. The previous source was live-verified on 2026-09-30. The revised response and cooldown handling awaits live verification. Real 429 behavior remains unverified. The Kernel API can return accented Latin results as a JSON string."

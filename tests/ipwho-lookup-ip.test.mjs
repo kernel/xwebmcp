@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import "../extension/lib/url-pattern.js";
 import "../extension/lib/webmcp-inputs.js";
 
 // Harness for ipwho.is lookup_ip. fetch, timers, the clock and window are stubbed; nothing here contacts the
@@ -100,8 +101,9 @@ test("registry entry matches the tool file and it is a read-only page tool", () 
   assert.equal(entry.kind, "page");
   assert.equal(definition.kind, "page");
   assert.equal(entry.namespace, "ipwho.is");
-  assert.deepEqual(entry.url_patterns, ["https://ipwho.is/*", "https://*.ipwho.is/*"]);
   assert.deepEqual(plain(definition.match.url_patterns), entry.url_patterns);
+  assert.ok(globalThis.xw.urlPattern.matchesAny("https://ipwho.is/192.0.2.1?lang=en", entry.url_patterns));
+  assert.equal(globalThis.xw.urlPattern.matchesAny("https://sub.ipwho.is/", entry.url_patterns), false);
   assert.equal(definition.tool.name, "lookup_ip");
   assert.equal(definition.tool.annotations.readOnlyHint, true);
   assert.equal(definition.tool.inputSchema.additionalProperties, false);
@@ -441,6 +443,22 @@ test("a fractional ASN and an out-of-range number become null", async () => {
   assert.equal(unconverted.location.latitude, null);
 });
 
+test("coordinates outside WGS84 bounds become null independently", async () => {
+  for (const [latitude, longitude, expectedLatitude, expectedLongitude] of [
+    [90, -180, 90, -180],
+    [-90, 180, -90, 180],
+    [90.01, 0, null, 0],
+    [-90.01, 0, null, 0],
+    [0, 180.01, 0, null],
+    [0, -180.01, 0, null]
+  ]) {
+    const { result } = await run({}, { fetch: () => reply(200, siteBody({ latitude, longitude })) });
+    assert.equal(result.status, "ok");
+    assert.equal(result.location.latitude, expectedLatitude);
+    assert.equal(result.location.longitude, expectedLongitude);
+  }
+});
+
 test("long strings are cut by code point without splitting a surrogate pair", async () => {
   const cut = "a".repeat(199) + "\u{1F600}" + "b";
   const { result } = await run({ ip: "192.0.2.44" }, { fetch: () => reply(200, siteBody({ city: cut, region: "\u{1F600}".repeat(300) })) });
@@ -452,7 +470,7 @@ test("long strings are cut by code point without splitting a surrogate pair", as
 });
 
 test("page content and the starting page do not affect the request", async () => {
-  for (const url of ["https://ipwho.is/8.8.8.8", "https://sub.ipwho.is/anything?x=1"]) {
+  for (const url of ["https://ipwho.is/8.8.8.8", "https://ipwho.is/?lang=ja"]) {
     const { calls, result } = await run({ ip: "192.0.2.44" }, { url });
     assert.equal(calls.fetch[0].url, "https://ipwho.is/192.0.2.44?lang=en");
     assert.equal(result.status, "ok");

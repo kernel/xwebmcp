@@ -1,6 +1,6 @@
 [{
   kind: "page",
-  match: { url_patterns: ["https://ipwho.is/*", "https://*.ipwho.is/*"] },
+  match: { url_patterns: ["https://ipwho.is/*"] },
   tool: {
     name: "lookup_ip",
     title: "Look up an IP address on ipwho.is",
@@ -42,8 +42,8 @@
                 region_code: { type: ["string", "null"] },
                 city: { type: ["string", "null"] },
                 postal: { type: ["string", "null"] },
-                latitude: { type: ["number", "null"], description: "Approximate WGS84 latitude of the database entry, not of a device." },
-                longitude: { type: ["number", "null"], description: "Approximate WGS84 longitude of the database entry, not of a device." },
+                latitude: { type: ["number", "null"], minimum: -90, maximum: 90, description: "Approximate WGS84 latitude of the database entry, not of a device." },
+                longitude: { type: ["number", "null"], minimum: -180, maximum: 180, description: "Approximate WGS84 longitude of the database entry, not of a device." },
                 is_eu: { type: ["boolean", "null"] },
                 calling_code: { type: ["string", "null"], description: "Country calling code without the plus sign." },
                 capital: { type: ["string", "null"] }
@@ -206,7 +206,7 @@
       return fail("site_error", "ipwho.is reported an application error that this tool does not recognize.");
     }
     const str = v => (typeof v === "string" && v ? [...v].slice(0, 200).join("") : null);
-    const num = v => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const coordinate = (value, limit) => Number.isFinite(value) && Math.abs(value) <= limit ? value : null;
     const int = v => (Number.isInteger(v) ? v : null);
     const bool = v => (typeof v === "boolean" ? v : null);
     const flat = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
@@ -229,7 +229,7 @@
         country, country_code: countryCode,
         region: str(body.region), region_code: str(body.region_code),
         city: str(body.city), postal: str(body.postal),
-        latitude: num(body.latitude), longitude: num(body.longitude),
+        latitude: coordinate(body.latitude, 90), longitude: coordinate(body.longitude, 180),
         is_eu: bool(body.is_eu), calling_code: str(body.calling_code), capital: str(body.capital)
       },
       connection: { asn: int(connection.asn), organization: str(connection.org), isp: str(connection.isp), domain: str(connection.domain) },
