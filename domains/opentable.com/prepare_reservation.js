@@ -248,10 +248,10 @@
       if (!Number.isInteger(input.party_size) || input.party_size < 1 || input.party_size > 20) return otFail("invalid_input", "party_size must be an integer from 1 to 20.");
       return null;
     };
-    const otCheck = (res, text) => {
+    const otCheck = (res, text, challengeMessage) => {
       if (res.status === 429) return otFail("rate_limited", "OpenTable rate limited the request; nothing was retried.");
       const hasState = /<script\b[^>]*\bid="primary-window-vars"/.test(text);
-      if (res.status === 403 || (!hasState && (/<title[^>]*>\s*Access Denied/i.test(text) || /sec-if-cpt-container|sec-bc-tile-parent/.test(text.slice(0, 10000))))) return otFail("challenge", "OpenTable refused or challenged the request; nothing was retried.");
+      if (res.status === 403 || (!hasState && (/<title[^>]*>\s*Access Denied/i.test(text) || /sec-if-cpt-container|sec-bc-tile-parent/.test(text.slice(0, 10000))))) return otFail("challenge", challengeMessage);
       if (res.status === 404) return otFail("not_found", "The requested restaurant or site resource was not found.");
       if (!res.ok) return otFail("site_error", "OpenTable returned HTTP " + res.status + ".");
       return null;
@@ -267,10 +267,10 @@
         const path = "/restaurant/profile/" + input.restaurant_id;
         const params = new URLSearchParams({ dateTime: date + "T" + input.time + ":00", covers: String(input.party_size) });
         // The site can refuse these reads while the restaurant's own page still shows times in its booking widget.
-        const refused = problem => (problem?.error_kind === "challenge" ? otFail("challenge", "OpenTable refused or challenged the request; nothing was retried. The restaurant's page often still shows times: open " + OT_ORIGIN + path + "?" + params + " and read its booking widget without selecting a time.") : problem);
+        const refusedMessage = "OpenTable refused or challenged the request; nothing was retried. The restaurant's page often still shows times: open " + OT_ORIGIN + path + "?" + params + " and read its booking widget without selecting a time.";
         const res = await fetch(path + "?" + params, { credentials: "same-origin", redirect: "error", headers: { accept: "text/html" }, signal });
         const html = await res.text();
-        const problem = refused(otCheck(res, html));
+        const problem = otCheck(res, html, refusedMessage);
         if (problem) return problem;
         if (html.length > 2000000) return otFail("site_changed", "The profile document exceeded the supported read bound.");
         const tag = /<script\b[^>]*\bid="primary-window-vars"[^>]*>([\s\S]*?)<\/script>/.exec(html);
@@ -303,7 +303,7 @@
           seen.add(modulePath);
           const moduleRes = await fetch(modulePath, { credentials: "same-origin", redirect: "error", signal });
           const text = await moduleRes.text();
-          const moduleError = refused(otCheck(moduleRes, text));
+          const moduleError = otCheck(moduleRes, text, refusedMessage);
           if (moduleError) return moduleError;
           totalBytes += text.length;
           if (text.length > 2000000 || totalBytes > 20000000) return otFail("site_changed", "First-party modules exceeded the supported read bound.");
@@ -322,7 +322,7 @@
         };
         const response = await fetch("/dapi/fe/gql?optype=query&opname=RestaurantsAvailability", { method: "POST", credentials: "same-origin", redirect: "error", signal, headers: { "content-type": "application/json", "x-csrf-token": csrf, "ot-page-type": "restprofilepage", "ot-page-group": "rest-profile", "x-query-timeout": "5500" }, body: JSON.stringify(body) });
         const text = await response.text();
-        const queryError = refused(otCheck(response, text));
+        const queryError = otCheck(response, text, refusedMessage);
         if (queryError) return queryError;
         if (text.length > 1000000) return otFail("site_changed", "The availability response exceeded the supported read bound.");
         const json = JSON.parse(text);
