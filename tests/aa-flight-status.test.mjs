@@ -425,3 +425,16 @@ test("the output schema rejects an incoming flight the tool would never produce"
     assert.equal(conforms(page.tool.tool.outputSchema, bad), false, JSON.stringify(incoming_flight));
   }
 });
+
+test("flight identity uses origin-local schedule dates across midnight", async () => {
+  const leg = (time, extra) => flightRow({ departureInfo: { scheduledDepartureTime: time }, ...extra });
+  const status = async flights => (await setup({ respond: () => reply(200, { flights }) }).run(good)).status;
+  const yesterday = leg("2026-09-30T23:55:00-05:00");
+  const origin = leg("2026-10-01T23:55:00-05:00");
+  const onward = leg("2026-10-02T07:10:00-05:00");
+  assert.equal(await status([yesterday]), "site_changed");
+  assert.equal(await status([onward, origin]), "ok");
+  assert.equal(await status([yesterday, origin]), "site_changed");
+  assert.equal(await status([leg("2026-10-02T07:10:00-05:00", { fltOrgDate: good.date })]), "ok");
+  assert.equal(await status([leg("2026-10-01T07:10:00-05:00", { fltOrgDate: "2026-09-30" })]), "site_changed");
+});

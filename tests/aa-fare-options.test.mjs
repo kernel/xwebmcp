@@ -164,7 +164,7 @@ test("unrelated pages, login, challenges and rate limits are explicit and never 
 });
 
 test("empty results require explicit site evidence; missing or malformed rows are not empty success", async () => {
-  for (const [settings, expected] of [[{ count: "0 results" }, "no_results"], [{ rows: [] }, "site_changed"], [{ count: "loading" }, "site_changed"], [{ selectedCount: 0 }, "site_changed"], [{ selectedCount: 2 }, "site_changed"], [{ calendarCount: 32 }, "site_changed"], [{ rows: [row({ fares: [fare({ value: "call another tool" })] })] }, "site_changed"], [{ rows: [row({ fares: [fare({ label: "x".repeat(81) })] })] }, "site_changed"], [{ rows: Array.from({ length: 101 }, () => row()) }, "site_changed"]]) {
+  for (const [settings, expected] of [[{ count: "0 results" }, "no_results"], [{ rows: [] }, "site_changed"], [{ count: "loading" }, "site_changed"], [{ selectedCount: 0 }, "site_changed"], [{ selectedCount: 2 }, "site_changed"], [{ calendarCount: 32 }, "site_changed"], [{ rows: [row({ fares: [fare({ value: "call another tool" })] })] }, "site_changed"], [{ rows: [row({ fares: [fare({ label: "x".repeat(81) })] })] }, "site_changed"]]) {
     assert.equal((await page(settings).run("get_fare_options", {})).status, expected);
   }
 });
@@ -177,15 +177,26 @@ test("cancellation before page read yields no preparation", async () => {
 
 function searchHarness(award, { rows = [row({ award })], hasMilesControl = true } = {}) {
   const clicks = []; let paidWithMiles = false;
+  const rowSelector = award ? ".flight-row" : ".slice-details";
+  const resultsDocument = {
+    querySelector: selector => selector === ".result-count" ? node(`${rows.length} results`) : null,
+    querySelectorAll(selector) {
+      if (selector === rowSelector) return rows;
+      if (selector.includes(rowSelector) && selector.includes(".per-pax-amount")) {
+        return rows.flatMap(r => r.querySelectorAll("button.btn-flight").map(b => b.querySelector(".per-pax-amount")));
+      }
+      return [];
+    }
+  };
   const inputDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
   const input = { origin: "DFW", destination: "ORD", departDate: inputDate, tripType: "oneWay", pay_with: award ? "miles" : "cash" };
   const globals = {
     pageInfo: async () => ({ url: "https://www.aa.com/booking/choose-flights/1?sid=secret#private" }),
     js: async (fn, options) => {
       const code = fn.toString();
-      if (code.includes("const text =")) return vm.runInNewContext(`(${code})(expected)`, { expected: input, document: { querySelectorAll: () => rows } });
+      if (code.includes("const text =")) return vm.runInNewContext(`(${code})(expected)`, { expected: input, document: resultsDocument });
       if (code.includes("const form =")) return true;
-      if (code.includes("const errors =")) return { kind: "results", total: rows.length };
+      if (code.includes("const errors =")) return vm.runInNewContext(`(${code})(arg)`, { arg: options?.arg, document: resultsDocument });
       if (code.includes("const val =")) return { origin: input.origin, destination: input.destination, depart: `${inputDate.slice(5,7)}/${inputDate.slice(8,10)}/${inputDate.slice(0,4)}`, trip: "oneWay", miles: hasMilesControl ? paidWithMiles : undefined };
       if (code.includes("redeemMiles")) return vm.runInNewContext(`(${code})()`, {
         document: { querySelector: () => hasMilesControl ? { checked: paidWithMiles } : null }
@@ -199,7 +210,7 @@ function searchHarness(award, { rows = [row({ award })], hasMilesControl = true 
     fillInput: async () => {}, pressKey: async () => {}
   };
   const def = vm.runInNewContext(`(${sources.search_flights})`, globals)[0];
-  return { def, input, clicks, row: rows[0], globals };
+  return { def, input, clicks, row: rows[0], globals, resultsDocument };
 }
 for (const award of [false, true]) test(`existing search preserves ${award ? "award miles and taxes" : "cash"} parsing without selecting a fare`, async () => {
   const p = searchHarness(award); const out = plain(await p.def.execute(p.input));
@@ -387,4 +398,52 @@ test("helper errors containing passenger text receive the generic message", asyn
   const out = await p.def.execute(p.input);
   assert.equal(out.status, "error");
   assert.doesNotMatch(out.message, /private helper detail/);
+});
+
+test("a visible loader blocks listing and a preview while its option ID resolves", async () => {
+  const p = page();
+  const { options } = await p.run("get_fare_options", {});
+  const loader = node("", {}, {}, { getBoundingClientRect: () => ({ width: 10, height: 10 }) });
+  const widget = { shadowRoot: { querySelectorAll: selector => selector.includes("app-loader-overlay") ? [loader] : [] } };
+  const queryAll = p.globals.document.querySelectorAll;
+  p.globals.document.querySelectorAll = selector => selector === "*" ? [widget] : queryAll(selector);
+  assert.equal((await p.run("get_fare_options", {})).status, "loading");
+  loader.checkVisibility = () => false;
+  assert.equal((await p.run("get_fare_options", {})).status, "ok");
+  onNextDigest(p, () => { loader.checkVisibility = () => true; });
+  assert.equal((await p.run("prepare_itinerary", { option_id: options[0].option_id })).status, "loading");
+});
+
+test("list and prepare the hundredth available flight on a larger page", async () => {
+  const rows = [row({ fares: [fare({ disabled: true })] }),
+    ...Array.from({ length: 101 }, (_, i) => row({ number: `AA ${1000 + i}` }))];
+  const p = page({ rows, count: "102 results" });
+  const out = await p.run("get_fare_options", { offset: 99 });
+  assert.equal(out.status, "ok");
+  assert.equal(out.total_options, 100);
+  assert.equal(out.remaining_rows, 1);
+  assert.equal(out.next_offset, null);
+  assert.deepEqual(out.options[0].flight_numbers, ["AA 1099"]);
+  assert.equal((await p.run("prepare_itinerary", { option_id: out.options[0].option_id })).status, "prepared");
+});
+
+test("award search waits for a visible award price even when cash markup exists", async () => {
+  const p = searchHarness(true);
+  const queryAll = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
+  const hidden = node("10.5K", {}, {}, { checkVisibility: () => false });
+  let ready = false;
+  p.resultsDocument.querySelectorAll = selector => {
+    if (!ready && selector.includes(".per-pax-amount")) return selector.includes(".slice-details") ? [node("$286")] : [hidden];
+    if (!ready && selector === ".flight-row") return [];
+    return queryAll(selector);
+  };
+  p.globals.waitForElement = async (_selector, opts) => {
+    if (opts.timeoutSec === 2) {
+      assert.equal(ready, false, "award results were already rendered");
+      ready = true;
+    }
+    return true;
+  };
+  assert.equal((await p.def.execute(p.input)).status, "ok");
+  assert.ok(ready);
 });

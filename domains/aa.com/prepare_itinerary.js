@@ -3,7 +3,7 @@
   "match": {"url_patterns":["https://aa.com/*","https://*.aa.com/*"]},
   "tool": {
     "name": "prepare_itinerary",
-    "description": "Prepare a read-only outbound itinerary/fare preview for one exact option_id returned by get_fare_options on the current /booking/choose-flights/1 page. Re-reads all rendered fares and refuses stale IDs after a date, row, fare, or price change. No click, request, navigation, storage, hold, booking, or account change; safe to repeat. option_id is a snapshot identifier, NEVER human approval. Returns the observed per-person quote, explicit booking_performed=false and execution_available=false, plus a handoff checklist. Does not compute a party total, choose a return flight, verify complete fare terms, or persist a draft at American. This tool never selects a fare, holds, or books; final purchase and hold remain manual actions in the website.",
+    "description": "Prepare a read-only outbound itinerary/fare preview for one exact option_id returned by get_fare_options on the current /booking/choose-flights/1 page. Re-reads fares from the first 100 available flights and refuses stale IDs after a date, row, fare, or price change. No click, request, navigation, storage, hold, booking, or account change; safe to repeat. option_id is a snapshot identifier, NEVER human approval. Returns the observed per-person quote, explicit booking_performed=false and execution_available=false, plus a handoff checklist. Does not compute a party total, choose a return flight, verify complete fare terms, or persist a draft at American. This tool never selects a fare, holds, or books; final purchase and hold remain manual actions in the website.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -94,6 +94,7 @@
                 "login_required",
                 "rate_limited",
                 "no_results",
+                "loading",
                 "site_changed",
                 "stale_selection"
               ]
@@ -108,7 +109,7 @@
   "execute": async (input, context) => {
     // @xwebmcp-inline lib/aa-choose-flights.js
     // American's outbound choose-flights page model shared by get_fare_options and prepare_itinerary: the page
-    // checks, the displayed cash and award amounts, and every enabled fare of every rendered row. Reading never clicks.
+    // checks, the displayed cash and award amounts, and the enabled fares of up to 100 available flights. Reading never clicks.
     const aaFail = (status, message) => ({ status, message });
     const aaText = (e) => (e?.textContent ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
     const aaValidDate = (date) => /^20\d{2}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
@@ -134,9 +135,18 @@
       if (!Number.isFinite(value) || value <= 0 || value > 100000000) throw Error("Invalid fare amount");
       return { value, symbol: miles ? null : m[1].trim() };
     };
-    // Every enabled fare on the page, or { failure } when the page is not an unambiguous outbound results page.
     const aaReadOptions = () => {
       const visible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
+      const loading = (root) => {
+        const markers = root.querySelectorAll('agc-loading, app-loader-overlay, [aria-busy="true"], .loading-spinner, .busy-overlay');
+        for (const marker of markers) {
+          if (!visible(marker)) continue;
+          const { width, height } = marker.getBoundingClientRect();
+          if (width > 0 && height > 0) return true;
+        }
+        return [...root.querySelectorAll("*")].some(e => e.shadowRoot && loading(e.shadowRoot));
+      };
+      if (loading(document)) return { failure: aaFail("loading", "American is updating the results. Wait for the page to finish loading before reading fares.") };
       const count = aaText(document.querySelector(".result-count")).match(/^([\d,]+)\s+results?$/i);
       if (!count) return { failure: aaFail("site_changed", "The results count is missing or unrecognized; the page may still be loading.") };
       if (Number(count[1].replaceAll(",", "")) === 0) return { failure: aaFail("no_results", "The site explicitly reports zero flight results.") };
@@ -147,9 +157,18 @@
       const awardRows = [...document.querySelectorAll(".flight-row")].filter(visible);
       const award = awardRows.length > 0;
       const rows = award ? awardRows : [...document.querySelectorAll(".slice-details")].filter(visible);
-      if (!rows.length || rows.length > 100) return { failure: aaFail("site_changed", "Expected 1–100 rendered outbound flight rows; nothing was selected.") };
+      if (!rows.length) return { failure: aaFail("site_changed", "No outbound flight rows have rendered.") };
       const options = [];
+      let pricedRows = 0, remaining_rows = 0;
       for (const [row_index, row] of rows.entries()) {
+        if (pricedRows === 100) {
+          remaining_rows = rows.length - row_index;
+          break;
+        }
+        const buttons = [...row.querySelectorAll("button.btn-flight").entries()].filter(([, b]) => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+        if (!buttons.length) continue;
+        if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
+        const optionsBeforeRow = options.length;
         const get = (selector) => aaText(row.querySelector(selector));
         const origin = get(".origin .city-code"), destination = get(".destination .city-code");
         const flight_numbers = [...row.querySelectorAll(".flight-number")].map(aaText);
@@ -168,10 +187,7 @@
         const modes = [...row.querySelectorAll(".transportation-type")].map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
         const transport_types = award && !modes.length ? flight_numbers.map(() => "unknown") : modes;
         if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || duration_minutes < 1 || duration_minutes > 10000) throw Error("Incomplete flight row");
-        const buttons = [...row.querySelectorAll("button.btn-flight").entries()].filter(([, button]) => visible(button));
-        if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
         for (const [fare_index, button] of buttons) {
-          if (button.disabled || button.getAttribute("aria-disabled") === "true") continue;
           const fare_label = aaText(button.querySelector(award ? ".hidden-product-type" : ".hidden-product-group"));
           const raw = aaText(button.querySelector(".per-pax-amount"));
           if (!raw) continue;
@@ -192,8 +208,9 @@
           };
           options.push({ key: JSON.stringify({ row_index, fare_index, ...option }), option });
         }
+        if (options.length > optionsBeforeRow) pricedRows++;
       }
-      return { departure_date, award, selected: dates[0], options };
+      return { departure_date, award, selected: dates[0], options, remaining_rows };
     };
     const aaOptionId = async ({ key }) => {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));

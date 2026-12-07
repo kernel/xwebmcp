@@ -193,6 +193,18 @@
       return failure("no_results", "American lists no flight AA " + flight_number + " departing on " + input.date + ". It may not operate that day, or the date may be outside what American's flight status keeps.", 200);
     if (body.flights.some((f) => flightNumber(f?.flightNumber) !== flight_number))
       return failure("site_changed", "American returned a row for a different flight number than requested; not returning it.", 200);
+    const originDates = body.flights.map(f => f.fltOrgDate).filter(date => date != null);
+    if (originDates.some(date => date !== input.date))
+      return failure("site_changed", "American returned a different flight origin date than requested.", 200);
+    if (!originDates.length) {
+      // Later legs and delayed takeoffs can fall on another local date. Use the first scheduled leg.
+      const schedules = body.flights.map(f => time(f.departureInfo?.scheduledDepartureTime));
+      if (schedules.every(s => s && Number.isFinite(Date.parse(s)))) {
+        const first = schedules.reduce((a, b) => Date.parse(a) <= Date.parse(b) ? a : b);
+        if (first.slice(0, 10) !== input.date)
+          return failure("site_changed", "American's scheduled origin departure is on a different date than requested.", 200);
+      }
+    }
     const flights = body.flights.slice(0, 10).map((f) => {
       const dep = f.departureInfo || {};
       const arr = f.arrivalInfo || {};

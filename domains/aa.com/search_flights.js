@@ -250,9 +250,10 @@
         );
       if (context?.signal?.aborted) return output("error", "Cancelled before search interaction.");
       const date = (s) => `${s.slice(5, 7)}/${s.slice(8, 10)}/${s.slice(0, 4)}`;
+      const priceSelector = input.pay_with === "miles" ? ".flight-row .per-pax-amount" : ".slice-details .per-pax-amount";
       const state = async () =>
-        js(() => {
-          const visible = (e) => e.getClientRects().length > 0;
+        js((selector) => {
+          const visible = (e) => e.getClientRects().length > 0 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
           if (
             /Challenge Validation|Access Denied/i.test(document.title) ||
             document.querySelector('iframe[src*="challenge-assets"]')
@@ -272,9 +273,7 @@
           if (count) {
             const total = Number(count[1].replaceAll(",", ""));
             if (total === 0) return { kind: "no_results", total };
-            if (
-              document.querySelectorAll(".slice-details .per-pax-amount, .flight-row .per-pax-amount").length
-            )
+            if ([...document.querySelectorAll(selector)].some(e => visible(e) && e.textContent.trim()))
               return { kind: "results", total };
           }
           const empty = [
@@ -289,7 +288,7 @@
           );
           if (empty) return { kind: "no_results", total: 0 };
           return { kind: "waiting", errors };
-        });
+        }, { arg: priceSelector });
       try {
         const searchReady = await js(() => {
           if (
@@ -629,7 +628,7 @@
               "The website reported a search error. Review the current page manually; no flight was selected or reserved.",
             );
           await waitForElement(
-            '.result-count, iframe[src*="challenge-assets"], [role=alert]',
+            `${priceSelector}, .no-results h2, iframe[src*="challenge-assets"], [role=alert]`,
             { timeoutSec: seconds(2) },
           );
         }
