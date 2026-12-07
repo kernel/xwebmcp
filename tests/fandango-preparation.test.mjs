@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 
 const names = ["get_movie", "list_movies", "get_ticket_offers", "prepare_ticket_plan"];
-const sources = Object.fromEntries(names.map(n => [n, readFileSync(new URL(`../domains/fandango.com/${n}.js`, import.meta.url), "utf8")]));
+const sources = Object.fromEntries([...names, "get_movie_showtimes", "get_theater_showtimes"].map(n => [n, readFileSync(new URL(`../domains/fandango.com/${n}.js`, import.meta.url), "utf8")]));
 const plain = v => JSON.parse(JSON.stringify(v));
 const selection = { movie_id: "100001", theater_id: "AAAAA", date: "2026-10-02", local_time: "19:00", format: "Standard" };
 const proposal = { ...selection, tickets: [{ area_code: "reserve", ticket_code: "adult", quantity: 2 }], seat_ids: ["A1", "A2"] };
@@ -35,6 +35,7 @@ function harness(name, options = {}) {
   const record = options.movie ?? movieRecord();
   const context = {
     window: { location: new URL(options.url ?? "https://www.fandango.com/unrelated-public-page") },
+    document: { modelContext: options.modelContext },
     URL, Date, AbortSignal,
     fetch: async (path, init) => {
       calls.push({ path, init });
@@ -43,6 +44,10 @@ function harness(name, options = {}) {
       if (init.redirect !== undefined) assert.equal(init.redirect, "manual");
       assert.ok(!init.signal.aborted);
       if (options.throw) throw options.throw;
+      if (options.showtimesResponse) {
+        const body = options.showtimesResponse(path);
+        return { status: 200, text: async () => JSON.stringify(body) };
+      }
       let body = path.startsWith("/napi/theaterMovieShowtimes/") ? options.day ?? day() : path.startsWith("/napi/seatMap/") ? options.map ?? map() : path.startsWith("/napi/movie/cast/") ? options.cast ?? [{ name: "Fabricated Actor", role: "Invented Role" }] : path.startsWith("/napi/fanAndCriticRatings/") ? options.ratings ?? { movieId: "100001", data: { criticsScore: 80, audienceScore: 90, certifiedFresh: true }, error: null } : options.catalog ?? catalog();
       const status = typeof options.status === "function" ? options.status(path) : options.status ?? 200;
       return { type: options.responseType, status, ok: status >= 200 && status < 300, url: options.responseUrl ?? (path.startsWith("/movie-") ? record.url : "https://www.fandango.com" + path), text: async () => options.html ?? `<html><script type="application/ld+json">${options.ld ?? JSON.stringify(record)}</script></html>`, json: async () => plain(body) };
@@ -107,6 +112,16 @@ for (const name of ["get_ticket_offers", "prepare_ticket_plan"]) {
     const ga = day(); ga.viewModel.movies[0].variants[0].amenityGroups[0].hasReservedSeating = false; const h = harness(name, { day: ga }); assert.equal((await h.run(inputFor(name))).error_kind, "general_admission"); assert.equal(h.calls.length, 1);
     for (const field of ["date", "local_time", "movie_id", "theater_id", "format"]) { const h = harness(name); assert.equal((await h.run({ ...inputFor(name), [field]: field === "date" ? "2026-02-30" : "" })).error_kind, "invalid_input"); assert.equal(h.calls.length, 0); }
   });
+  test(`${name}: array-valued theater and movie ids stop the lookup before the seat map`, async () => {
+    for (const field of ["theater", "movie"]) {
+      const d = day();
+      const record = field === "theater" ? d.viewModel.theater.details : d.viewModel.movies[0];
+      record.id = [record.id];
+      const h = harness(name, { day: d });
+      assert.equal((await h.run(inputFor(name))).error_kind, "site_changed", field);
+      assert.deepEqual(h.calls.map(c => c.path), ["/napi/theaterMovieShowtimes/AAAAA?chainCode=&startDate=2026-10-02&isdesktop=true&partnerRestrictedTicketing="]);
+    }
+  });
   test(`${name}: identity mismatch, unsafe money and shape changes fail closed`, async () => {
     for (const mutate of [m => { m.tmsId = "BBBBB"; }, m => { m.showtimeId = "900002"; }, m => { m.areas = []; }, m => { m.areas[0].ticketInfo[0].price = "12.999"; }, m => { m.areas[0].ticketInfo[0].fee = "unavailable"; }, m => { m.seats[0].areaCode = "other"; }, m => { m.seats.push(m.seats[0]); }, m => { m.maxTicketLimit = null; }]) {
       const m = map(); mutate(m); const r = await harness(name, { map: m }).run(inputFor(name)); assert.equal(r.error_kind, "site_changed");
@@ -147,6 +162,37 @@ for (const name of ["get_ticket_offers", "prepare_ticket_plan"]) {
     for (const showing_date of ["2026-10-01", "2026-10-04", "2026-02-30", null]) { const invalid = harness(name); assert.equal((await invalid.run({ ...input, showing_date })).error_kind, "invalid_input"); assert.equal(invalid.calls.length, 0); }
   });
 }
+test("both showtime tools hand an after-midnight screening directly to get_ticket_offers", async () => {
+  const d = day();
+  const { theater, movies } = d.viewModel;
+  movies[0].variants[0].amenityGroups[0].showtimes[0].ticketingDate = "2026-10-03+00:15";
+  const showtimesResponse = path => {
+    if (path.includes("Calendar")) return { hasCalendar: false };
+    if (path.includes("theaterMovieShowtimes")) return d;
+    assert.match(path, /theaterShowtimeGroupings/);
+    return { hasShowtimes: true, theaterShowtimes: { date: selection.date, theaters: [{ ...theater.details, variants: movies[0].variants }] } };
+  };
+  for (const name of ["get_theater_showtimes", "get_movie_showtimes"]) {
+    const modelContext = { getTools: () => [name, "custom.ct_123.get_ticket_offers"].map(name => ({ name })) };
+    const discovery = harness(name, { showtimesResponse, modelContext });
+    const result = await discovery.run(name === "get_movie_showtimes"
+      ? { movie_id: selection.movie_id, zip: "60601", date: selection.date }
+      : { theater_id: selection.theater_id, date: selection.date });
+    const [row] = result.movies ?? result.theaters;
+    const action = row.screenings[0].showtimes[0].ticket_preview;
+    assert.deepEqual(action, {
+      tool: "get_ticket_offers", registered: true, reason: null,
+      input: { ...selection, date: "2026-10-03", showing_date: selection.date, local_time: "00:15", showtime_id: 900001 }
+    });
+    const offers = harness(action.tool, { day: d });
+    assert.ok(conforms(offers.definition.tool.inputSchema, action.input));
+    const preview = await offers.run(action.input);
+    assert.equal(preview.status, "ok");
+    assert.deepEqual([preview.screening.showing_date, preview.screening.date, preview.screening.local_time], [selection.date, "2026-10-03", "00:15"]);
+    assert.deepEqual(offers.calls.map(c => c.path), ["/napi/theaterMovieShowtimes/AAAAA?chainCode=&startDate=2026-10-02&isdesktop=true&partnerRestrictedTicketing=", "/napi/seatMap/fabricated-public-hash"]);
+  }
+});
+
 test("prepare_ticket_plan: block-member standard seats are excluded with and without explicit proposals", async () => {
   const m = map(); m.seatBlocks = [{ id: "couple", type: "twoseater" }];
   m.seats = m.seats.slice(0, 2).map(s => ({ ...s, seatBlockId: "couple", sellIndividuallyWithinSeatBlock: false }));

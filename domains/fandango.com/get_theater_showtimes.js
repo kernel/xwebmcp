@@ -4,7 +4,7 @@
   tool: {
     name: "get_theater_showtimes",
     title: "Get a Fandango theater's showtimes for one day",
-    description: "Get one US theater's movies and showtimes for a local showing day, plus theater details and dates with showtimes. Use next_offset with the returned date to read the next page of movies. Get theater_id from search or search_theaters. Each movie lists screenings grouped by format (Standard, 3D, IMAX and so on) with the amenities that apply (reserved seating, closed caption, recliners and so on); each showtime has its local date and time, a status (available, sold_out, past, unavailable, restricted or unknown) and Fandango's showtime id when the site gives one. Without date the site's current showing day is used and returned as date. Only lists showtimes: it does not open ticket pages, pick seats, or report prices, fees or seat availability, and an 'available' status does not guarantee tickets can be bought. Runs inside the current www.fandango.com page without navigating. Read-only; works signed out and does not return favorite or account state.",
+    description: "Get one US theater's movies and showtimes for a local showing day, plus theater details and dates with showtimes. Use next_offset with the returned date to read the next page of movies. Get theater_id from search or search_theaters. Each movie lists screenings grouped by format (Standard, 3D, IMAX and so on) with the amenities that apply (reserved seating, closed caption, recliners and so on); each showtime has its local date and time, a status (available, sold_out, past, unavailable, restricted or unknown) and Fandango's showtime id when the site gives one. Without date the site's current showing day is used and returned as date. Each showtime includes ticket_preview with an exact get_ticket_offers input or the reason a preview is unavailable. Only lists showtimes: it does not open ticket pages, pick seats, or report prices, fees or seat availability, and an 'available' status does not guarantee tickets can be bought. Runs inside the current www.fandango.com page without navigating. Read-only; works signed out and does not return favorite or account state.",
     inputSchema: {
       type: "object", additionalProperties: false, required: ["theater_id"],
       properties: {
@@ -19,7 +19,7 @@
       oneOf: [
         {
           type: "object", additionalProperties: false,
-          required: ["status", "date", "observed_at", "theater", "total_movies", "offset", "next_offset", "truncated", "movies", "available_dates"],
+          required: ["status", "date", "observed_at", "theater", "total_movies", "offset", "next_offset", "truncated", "warnings", "movies", "available_dates"],
           properties: {
             status: { const: "ok" },
             date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "The local date the showtimes are for." },
@@ -44,7 +44,8 @@
             total_movies: { type: "integer", minimum: 1, description: "Movies with showtimes on that date before limit was applied." },
             offset: { type: "integer", minimum: 0 },
             next_offset: { type: ["integer", "null"], minimum: 1, description: "Index of the next movie, or null on the final page." },
-            truncated: { type: "boolean", description: "True when offset or limit left movies out of this response." },
+            truncated: { type: "boolean", description: "True when pagination or unreadable records left movies out of this response." },
+            warnings: { type: "array", items: { type: "string" }, description: "Limits of the movie data returned." },
             movies: {
               type: "array", minItems: 1,
               items: {
@@ -68,17 +69,38 @@
                         reserved_seating: { type: "boolean" },
                         showtimes: {
                           type: "array", minItems: 1,
-                          items: {
-                            type: "object", additionalProperties: false, required: ["local_date", "local_time", "time_text", "status", "site_status", "showtime_id"],
-                            properties: {
-                              local_date: { type: ["string", "null"], description: "YYYY-MM-DD at the theater." },
-                              local_time: { type: ["string", "null"], description: "HH:MM 24-hour at the theater." },
-                              time_text: { type: "string", description: "The site's display time, or its 24-hour local time when the display label is missing." },
-                              status: { enum: ["available", "sold_out", "past", "unavailable", "restricted", "unknown"], description: "unavailable is a showtime the site lists but marks disabled and restricted one it marks restricted; the site gives no reason for either, so do not read restricted as available or unavailable. unknown is any other site word (see site_status)." },
-                              site_status: { type: ["string", "null"], description: "The site's own status word." },
-                              showtime_id: { type: ["integer", "null"], description: "Fandango's showtime id; null when the site omits it, which it does for some theaters." }
-                            }
-                          }
+                          items:
+                            // @xwebmcp-inline lib/fandango-showtime-schema.js
+                            ({
+                              type: "object", additionalProperties: false, required: ["local_date", "local_time", "time_text", "status", "site_status", "showtime_id", "ticket_preview"],
+                              properties: {
+                                local_date: { type: ["string", "null"], description: "YYYY-MM-DD at the theater." },
+                                local_time: { type: ["string", "null"], description: "HH:MM 24-hour at the theater." },
+                                time_text: { type: "string", description: "The site's display time, or its 24-hour local time when the display label is missing." },
+                                status: { enum: ["available", "sold_out", "past", "unavailable", "restricted", "unknown"], description: "unavailable is a showtime the site lists but marks disabled and restricted one it marks restricted; the site gives no reason for either, so do not read restricted as available or unavailable. unknown is any other site word (see site_status)." },
+                                site_status: { type: ["string", "null"], description: "The site's own status word." },
+                                showtime_id: { type: ["integer", "null"], description: "Fandango's showtime id; null when the site omits it, which it does for some theaters." },
+                                ticket_preview: {
+                                  type: "object", additionalProperties: false, required: ["tool", "registered", "reason", "input"],
+                                  properties: {
+                                    tool: { const: "get_ticket_offers" },
+                                    registered: { type: ["boolean", "null"], description: "Whether get_ticket_offers is registered on this page. Null when registration is unknown." },
+                                    reason: { type: ["string", "null"], description: "Why this screening cannot be passed to the preview, or null when an input is available." },
+                                    input: {
+                                      type: ["object", "null"], additionalProperties: false,
+                                      required: ["movie_id", "theater_id", "showing_date", "date", "local_time", "format", "showtime_id"],
+                                      properties: {
+                                        movie_id: { type: "string", pattern: "^\\d{1,9}$" }, theater_id: { type: "string", pattern: "^[A-Z0-9]{3,12}$" },
+                                        showing_date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+                                        local_time: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }, format: { type: "string", minLength: 1, maxLength: 100 },
+                                        showtime_id: { type: "integer", minimum: 1, maximum: 999999999999 }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            })
+                            // @xwebmcp-end
                         }
                       }
                     }
@@ -168,28 +190,76 @@
       try { const u = new URL(link, ORIGIN); return u.origin === ORIGIN && suffix.test(u.pathname) ? u.pathname : null; } catch { return null; }
     };
 
+    const theaterPath = (link, id) => id && pathOf(link, new RegExp("-" + id + "/theater-page/?$", "i"));
+
+    const ticketOffersRegistered = async self => {
+      try {
+        const registry = globalThis.document?.modelContext ?? globalThis.navigator?.modelContext;
+        const tools = await registry?.getTools?.();
+        if (!Array.isArray(tools)) return null;
+        const names = tools.filter(t => !t?.window || t.window === window)
+          .map(t => String(t?.name ?? t).replace(/^custom\.[^.]+\./, ""));
+        // A list missing the running tool may omit other custom registrations too.
+        if (names.includes("get_ticket_offers")) return true;
+        return names.includes(self) ? false : null;
+      } catch { return null; }
+    };
+
+    const previewUnavailable = (s, status, input, preview) => {
+      if (status !== "available") return "The screening is " + status + ".";
+      if (s.expired !== false || s.isSoldOut !== false) return "The site's availability flags are incomplete.";
+      if (preview.ticketing !== true) return "The site does not confirm online ticketing for this theater.";
+      if (preview.reserved !== true) return "The site does not confirm reserved seating for this screening.";
+      if (!input.format || input.format.length > 100 || !Number.isSafeInteger(input.showtime_id) || input.showtime_id < 1 || input.showtime_id > 999999999999) return "The screening has no usable format or showtime id.";
+      if (!input.local_time || ![0, 86400000].includes(Date.parse(input.date) - Date.parse(input.showing_date))) return "The screening time must fall on the showing day or the following day.";
+      if (preview.registered === false) return "get_ticket_offers is not registered on this page.";
+      return null;
+    };
+
     const statuses = { available: "available", pastshowtime: "past", disabled: "unavailable", restricted: "restricted" };
-    const readShowtime = s => {
-      const match = /^(\d{4}-\d{2}-\d{2})\+((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(s?.ticketingDate ?? "");
+    const readShowtime = (s, preview) => {
+      const match = typeof s?.ticketingDate === "string" && /^(\d{4}-\d{2}-\d{2})\+((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(s.ticketingDate);
       const when = match && isDate(match[1]) ? match : null;
       const timeText = text(s?.date) ?? when?.[2];
       if (!timeText) throw new Error("Fandango returned a screening without a readable time.");
-      let status = Object.hasOwn(statuses, s.type) ? statuses[s.type] : "unknown";
+      let status = typeof s.type === "string" && Object.hasOwn(statuses, s.type) ? statuses[s.type] : "unknown";
       if (s.expired === true) status = "past";
       if (s.isSoldOut === true || s.type === "soldout") status = "sold_out";
-      return { local_date: when?.[1] ?? null, local_time: when?.[2] ?? null, time_text: timeText, status, site_status: text(s.type), showtime_id: Number.isInteger(s.id) ? s.id : null };
+      const id = Number.isInteger(s.id) ? s.id : null;
+      const input = { ...preview.selection, date: when?.[1] ?? null, local_time: when?.[2] ?? null, showtime_id: id };
+      const reason = previewUnavailable(s, status, input, preview);
+      return {
+        local_date: input.date, local_time: input.local_time, time_text: timeText, status, site_status: text(s.type), showtime_id: id,
+        ticket_preview: { tool: "get_ticket_offers", registered: preview.registered, reason, input: reason ? null : input }
+      };
     };
-    const readScreenings = variants => (Array.isArray(variants) ? variants : []).flatMap(v =>
-      (Array.isArray(v?.amenityGroups) ? v.amenityGroups : []).flatMap(group => {
-        if (!Array.isArray(group?.showtimes) || !group.showtimes.length) return [];
-        return [{
-          format: text(v.filmFormatHeader),
-          amenities: Array.isArray(group.amenities) ? group.amenities.map(a => text(a?.name)).filter(Boolean).slice(0, 20) : [],
-          reserved_seating: group.hasReservedSeating === true,
-          showtimes: group.showtimes.map(readShowtime)
-        }];
-      })
-    );
+    const readScreenings = (variants, selection, ticketing, registered) => {
+      const screenings = [];
+      if (!Array.isArray(variants)) return { screenings, incomplete: true };
+      let incomplete = false;
+      for (const variant of variants) {
+        if (!Array.isArray(variant?.amenityGroups)) {
+          incomplete = true;
+          continue;
+        }
+        const format = text(variant.filmFormatHeader);
+        for (const group of variant.amenityGroups) {
+          if (!Array.isArray(group?.showtimes)) {
+            incomplete = true;
+            continue;
+          }
+          if (!group.showtimes.length) continue;
+          const preview = { selection: { ...selection, format }, ticketing, reserved: group.hasReservedSeating, registered };
+          screenings.push({
+            format,
+            amenities: Array.isArray(group.amenities) ? group.amenities.map(a => text(a?.name)).filter(Boolean).slice(0, 20) : [],
+            reserved_seating: group.hasReservedSeating === true,
+            showtimes: group.showtimes.map(s => readShowtime(s, preview))
+          });
+        }
+      }
+      return { screenings, incomplete };
+    };
     // @xwebmcp-end
 
     try {
@@ -207,13 +277,13 @@
       const details = vm.theater?.details;
       if (!details || !Array.isArray(vm.movies)) return fail("site_error", "Fandango's showtimes response had an unexpected shape; the site may have changed.");
       // With no showtimes on the requested day the site leaves date null.
-      const shown = /^\d{4}-\d{2}-\d{2}$/.test(vm.date ?? "") ? vm.date : null;
+      const shown = isDate(vm.date) ? vm.date : null;
       if (vm.movies.length && !shown) return fail("site_error", "Fandango's showtimes response had movies but no date; the site may have changed.");
       const calendarBody = calendar && calendar.status < 400 ? calendar.body : null;
-      const day = shown ?? input.date ?? (/^\d{4}-\d{2}-\d{2}$/.test(calendarBody?.selectedDate ?? "") ? calendarBody.selectedDate : null);
+      const day = shown ?? input.date ?? (isDate(calendarBody?.selectedDate) ? calendarBody.selectedDate : null);
       if (!day) return fail("site_error", "Fandango's showtimes response did not say which date it covers; pass date explicitly.");
 
-      const path = pathOf(details.theaterPageUrl, new RegExp("-" + theaterId + "/theater-page/?$", "i"));
+      const path = theaterPath(details.theaterPageUrl, theaterId);
       const returnedId = typeof details.id === "string" || Number.isSafeInteger(details.id) ? String(details.id).toUpperCase() : null;
       if (returnedId !== theaterId || !text(details.name) || !path) return fail("site_error", "Fandango's showtimes response had an unexpected theater record; the site may have changed.");
       const theater = {
@@ -232,24 +302,29 @@
         return fail("site_error", "Fandango returned showtimes for " + shown + " instead of the requested " + input.date + ".");
       }
 
+      const registered = await ticketOffersRegistered("get_theater_showtimes");
+      if (context.signal?.aborted) throw context.signal.reason;
+      let unreadableMovies = 0;
       const movies = vm.movies.flatMap(m => {
         const id = Number.isInteger(m?.id) && m.id > 0 && m.id <= 999999999 ? String(m.id) : null;
-        if (!id || !text(m.title)) return [];
-        const screenings = readScreenings(m.variants);
-        if (!screenings.length) return [];
+        const record = id && text(m.title) && readScreenings(m.variants, { movie_id: id, theater_id: theaterId, showing_date: day }, details.isTicketing, registered);
+        if (!record || record.incomplete) unreadableMovies++;
+        if (!record?.screenings.length) return [];
         const moviePath = pathOf(m.mopURI, new RegExp("-" + id + "/movie-overview/?$"));
         return [{
           movie_id: id, title: text(m.title), rating: text(m.rating),
           runtime_minutes: Number.isInteger(m.runtime) && m.runtime > 0 ? m.runtime : null,
           release_date: /^\d{4}-\d{2}-\d{2}$/.test(m.releaseDate ?? "") ? m.releaseDate : null,
           genres: Array.isArray(m.genres) ? m.genres.filter(g => typeof g === "string") : [],
-          url: moviePath ? ORIGIN + moviePath : null, screenings
+          url: moviePath ? ORIGIN + moviePath : null, screenings: record.screenings
         }];
       });
+      if (!movies.length && unreadableMovies) return fail("site_error", "Fandango returned unreadable movie records. The theater's showtimes could not be determined.");
       if (!movies.length) return { status: "no_showtimes", date: day, observed_at: observedAt, theater, available_dates: dates, message: "Fandango lists no showtimes at " + theater.name + " on " + day + (dates?.length ? ". Dates with showtimes are in available_dates." : ".") };
       if (offset >= movies.length) return fail("invalid_input", "offset is past the " + movies.length + " movies with showtimes.");
       const nextOffset = offset + limit < movies.length ? offset + limit : null;
-      return { status: "ok", date: day, observed_at: observedAt, theater, total_movies: movies.length, offset, next_offset: nextOffset, truncated: offset > 0 || nextOffset !== null, movies: movies.slice(offset, offset + limit), available_dates: dates };
+      const warnings = unreadableMovies ? ["Unreadable movie or screening data was omitted."] : [];
+      return { status: "ok", date: day, observed_at: observedAt, theater, total_movies: movies.length, offset, next_offset: nextOffset, truncated: offset > 0 || nextOffset !== null || unreadableMovies > 0, warnings, movies: movies.slice(offset, offset + limit), available_dates: dates };
     } catch (error) {
       if (context.signal?.aborted) return fail("canceled", "The read was canceled.");
       if (error && error.name === "TimeoutError") return fail("site_error", "Fandango did not answer within 20 seconds.");

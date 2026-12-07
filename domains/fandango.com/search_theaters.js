@@ -18,7 +18,7 @@
       type: "object",
       oneOf: [
         {
-          type: "object", additionalProperties: false, required: ["status", "place", "observed_at", "theaters"],
+          type: "object", additionalProperties: false, required: ["status", "place", "observed_at", "truncated", "warnings", "theaters"],
           properties: {
             status: { const: "ok" },
             place: {
@@ -27,8 +27,10 @@
               description: "The normalized place that was searched."
             },
             observed_at: { type: "string", description: "ISO timestamp of the search." },
+            truncated: { type: "boolean", description: "True when this response omits venues returned by the site." },
+            warnings: { type: "array", items: { type: "string" }, description: "Why any venues were omitted." },
             theaters: {
-              type: "array", minItems: 1,
+              type: "array", minItems: 1, maxItems: 30,
               items: {
                 type: "object", additionalProperties: false,
                 required: ["theater_id", "name", "url", "distance_miles", "address", "chain", "phone", "ticketing_available", "has_reserved_seating", "has_concessions", "open", "amenities"],
@@ -113,12 +115,12 @@
       const text = v => typeof v === "string" && v.trim() ? v.trim() : null;
       const theaters = body.theaters.flatMap(t => {
         const id = typeof t?.id === "string" && /^[A-Za-z0-9]{3,12}$/.test(t.id) ? t.id.toUpperCase() : null;
-        if (!id || !text(t.name)) return [];
-        let path = null;
-        try { const u = new URL(t.theaterPageUrl, ORIGIN); if (u.origin === ORIGIN && /\/theater-page\/?$/.test(u.pathname)) path = u.pathname; } catch {}
-        if (!path) return [];
+        if (!id || !text(t.name) || typeof t.theaterPageUrl !== "string") return [];
+        let url;
+        try { url = new URL(t.theaterPageUrl, ORIGIN); } catch { return []; }
+        if (url.origin !== ORIGIN || !new RegExp("-" + id + "/theater-page/?$", "i").test(url.pathname)) return [];
         return [{
-          theater_id: id, name: text(t.name), url: ORIGIN + path,
+          theater_id: id, name: text(t.name), url: ORIGIN + url.pathname,
           distance_miles: Number.isFinite(t.distance) ? Math.round(t.distance * 100) / 100 : null,
           address: { street: [t.address1, t.address2].map(text).filter(Boolean).join(", ") || null, city: text(t.city), state: text(t.state), zip: text(t.zip) },
           chain: text(t.chainName), phone: text(t.phone),
@@ -127,8 +129,12 @@
           amenities: Array.isArray(t.amenities) ? t.amenities.map(a => text(a?.name)).filter(Boolean).slice(0, 20) : []
         }];
       });
-      if (!theaters.length) return { status: "no_results", place, observed_at: observedAt, message: "Fandango listed no theaters near that place. The site returns an empty list for an unknown ZIP or city as well as for a place with no theaters." };
-      return { status: "ok", place, observed_at: observedAt, theaters };
+      if (!body.theaters.length) return { status: "no_results", place, observed_at: observedAt, message: "Fandango listed no theaters near that place. The site returns an empty list for an unknown ZIP or city as well as for a place with no theaters." };
+      if (!theaters.length) return fail("site_error", "Fandango returned theaters, but none of the records could be read.");
+      const warnings = [];
+      if (theaters.length < body.theaters.length) warnings.push("Unreadable theater records were omitted.");
+      if (theaters.length > limit) warnings.push("The site returned more theaters than the requested limit of " + limit + "." + (limit < 30 ? " Increase limit to see more (maximum 30)." : ""));
+      return { status: "ok", place, observed_at: observedAt, truncated: warnings.length > 0, warnings, theaters: theaters.slice(0, limit) };
     } catch (error) {
       if (context.signal?.aborted) return fail("canceled", "The read was canceled.");
       if (error && error.name === "TimeoutError") return fail("site_error", "Fandango's theater search did not answer within 20 seconds.");

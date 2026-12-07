@@ -133,6 +133,7 @@ function harness(name, o = {}) {
   };
   const pageContext = () => ({
     window: { location: new URL(o.url ?? HOME) },
+    document: { modelContext: o.modelContext },
     JSON, URL, URLSearchParams, Promise, Date, Number, Object, Array, String, RegExp, Set, Math, Error,
     AbortSignal: { timeout: ms => ({ timeoutMs: ms }), any: signals => ({ any: signals }) },
     fetch: async (path, init) => {
@@ -292,6 +293,8 @@ test("search_theaters by ZIP returns a bounded, allowlisted theater list", async
   assert.deepEqual(paths(h), ["/napi/nearbyTheaters?limit=5&zipCode=60601"]);
   assert.deepEqual(r.place, { zip: "60601", city: null, state: null });
   assert.equal(r.theaters.length, 2);
+  assert.equal(r.truncated, false);
+  assert.deepEqual(r.warnings, []);
   assert.deepEqual(r.theaters[0], {
     theater_id: "AAAAA", name: "Example Cinema 12", url: "https://www.fandango.com/example-cinema-12-aaaaa/theater-page", distance_miles: 1.23,
     address: { street: "1 Example St, Suite 2", city: "Springfield", state: "IL", zip: "62701" }, chain: "Example Chain", phone: "555-0100",
@@ -300,6 +303,13 @@ test("search_theaters by ZIP returns a bounded, allowlisted theater list", async
   assert.deepEqual([r.theaters[1].chain, r.theaters[1].phone, r.theaters[1].ticketing_available, r.theaters[1].open, r.theaters[1].address.street], [null, null, false, false, "1 Example St"]);
   const text = JSON.stringify(r);
   assert.ok(!text.includes("Fabricated policy") && !text.includes("geo") && !text.includes("latitude"), "html policy and coordinates are not returned");
+});
+
+test("search_theaters applies the requested limit even when the site returns more venues", async () => {
+  const r = await harness("search_theaters").run({ zip: "60601", limit: 1 });
+  assert.deepEqual(r.theaters.map(t => t.theater_id), ["AAAAA"]);
+  assert.equal(r.truncated, true);
+  assert.match(r.warnings.join(" "), /limit/);
 });
 
 test("search_theaters by city and state normalizes the place and sends the site's params", async () => {
@@ -313,9 +323,17 @@ test("search_theaters reports an empty site list as no_results and skips malform
   let r = await harness("search_theaters", { route: () => ({ status: 200, body: { ...NEARBY, theaters: [] } }) }).run({ zip: "00000" });
   assert.equal(r.status, "no_results");
   assert.match(r.message, /unknown ZIP/);
-  const odd = [{ id: "!", name: "Bad Id", theaterPageUrl: "/x-aaaaa/theater-page" }, theaterRecord("FFFFF", "Off Site", { theaterPageUrl: "//elsewhere.example/x/theater-page" }), theaterRecord("GGGGG", "Wrong Page", { theaterPageUrl: "/x-ggggg/other" }), theaterRecord("HHHHH", "Kept", { distance: "far" })];
+  const odd = [
+    theaterRecord("AAAAA", "Wrong Venue", { theaterPageUrl: "/second-cinema-bbbbb/theater-page" }),
+    { id: "!", name: "Bad Id", theaterPageUrl: "/x-aaaaa/theater-page" },
+    theaterRecord("FFFFF", "Off Site", { theaterPageUrl: "//elsewhere.example/x-fffff/theater-page" }),
+    theaterRecord("GGGGG", "Wrong Page", { theaterPageUrl: "/x-ggggg/other" }),
+    theaterRecord("HHHHH", "Kept", { distance: "far" })
+  ];
   r = await harness("search_theaters", { route: () => ({ status: 200, body: { ...NEARBY, theaters: odd } }) }).run({ zip: "60601" });
   assert.deepEqual(r.theaters.map(t => [t.theater_id, t.distance_miles]), [["HHHHH", null]]);
+  assert.equal(r.truncated, true);
+  assert.match(r.warnings.join(" "), /unreadable/i);
 });
 
 // --- get_theater_showtimes ------------------------------------------------------------------------------
@@ -331,7 +349,7 @@ test("get_theater_showtimes normalizes showtimes, formats, statuses and dates", 
     address: { street: "1 Example St, Suite 2", city: "Springfield", state: "IL", zip: "62701" }, chain: "Example Chain", phone: "555-0100", ticketing_available: true, has_reserved_seating: true
   });
   assert.deepEqual(r.available_dates, ["2026-10-02", "2026-10-03"]);
-  assert.deepEqual([r.total_movies, r.truncated, r.movies.length], [2, false, 2]);
+  assert.deepEqual([r.total_movies, r.truncated, r.movies.length], [2, true, 2]);
   const [first, second] = r.movies;
   assert.deepEqual([first.movie_id, first.title, first.rating, first.runtime_minutes, first.release_date, first.genres, first.url], ["100001", "Example Movie", "PG-13", 120, "2026-09-18", ["Drama", "Comedy"], "https://www.fandango.com/example-movie-100001/movie-overview"]);
   assert.deepEqual(first.screenings.map(s => [s.format, s.reserved_seating, s.amenities, s.showtimes.map(t => [t.local_date, t.local_time, t.time_text, t.status, t.site_status, t.showtime_id])]), [
@@ -342,6 +360,27 @@ test("get_theater_showtimes normalizes showtimes, formats, statuses and dates", 
   assert.deepEqual(second.screenings[0].showtimes.map(t => [t.status, t.site_status, t.showtime_id, t.local_time]), [["unavailable", "disabled", 900004, "19:00"], ["unknown", "somethingnew", 900005, "19:00"], ["past", "available", 900006, "19:00"], ["available", "available", null, null]]);
   const text = JSON.stringify(r);
   for (const leak of ["showtimeHashCode", "v2-fabricated", "tickets.fandango.com", "ticketingJumpPageURL", "isFavorite", "Fabricated"]) assert.ok(!text.includes(leak), "leaked " + leak);
+});
+
+test("theater showtimes distinguish unreadable movies from a day with no screenings", async () => {
+  const run = movies => harness("get_theater_showtimes", {
+    route: path => path.includes("theaterMovieShowtimes") && { status: 200, body: THEATER_DAY({ movies }) }
+  }).run({ theater_id: "AAAAA" });
+  const [valid, , empty] = THEATER_DAY().viewModel.movies;
+  assert.equal((await run([empty])).status, "no_showtimes");
+  for (const invalid of [{ ...valid, id: [valid.id] }, { ...valid, title: " " }, { ...valid, variants: null }]) {
+    assert.equal((await run([invalid])).error_kind, "site_error");
+    assert.equal((await run([empty, invalid])).error_kind, "site_error");
+    const partial = await run([invalid, empty, valid]);
+    assert.deepEqual(partial.movies.map(m => m.movie_id), ["100001"]);
+    assert.equal(partial.truncated, true);
+    assert.match(partial.warnings.join(" "), /unreadable/i);
+  }
+  const mixed = { ...valid, variants: [null, ...valid.variants, { amenityGroups: [{}] }] };
+  const partial = await run([mixed]);
+  assert.deepEqual(partial.movies[0].screenings.map(s => s.format), ["Standard", "3D"]);
+  assert.equal(partial.truncated, true);
+  assert.match(partial.warnings.join(" "), /screening/);
 });
 
 test("get_theater_showtimes without a date uses the site's day and limit truncates movies", async () => {
@@ -382,15 +421,20 @@ test("get_movie_showtimes lists nearby theaters with the site's own request shap
   assert.deepEqual([r.status, r.movie_id, r.zip, r.date, r.total_theaters, r.truncated, r.warnings], ["ok", "100001", "60601", "2026-10-02", 2, false, []]);
   assert.deepEqual(r.available_dates, ["2026-10-02", "2026-10-03", "2026-10-04"]);
   assert.deepEqual(r.theaters.map(t => t.theater_id), ["CCCCC", "EEEEE"], "theaters without showtimes are skipped");
+  const preview = (local_time, showtime_id) => ({
+    tool: "get_ticket_offers", registered: null, reason: null,
+    input: { movie_id: "100001", theater_id: "CCCCC", showing_date: r.date, date: r.date, local_time, format: "Standard", showtime_id }
+  });
+
   assert.deepEqual(r.theaters[0], {
     theater_id: "CCCCC", name: "First Cinema", url: "https://www.fandango.com/first-cinema-ccccc/theater-page", distance_miles: 0.68,
     address: { street: "9 Example Ave", city: "Springfield", state: "IL", zip: "62701" }, chain_code: "EXC", ticketing_available: true,
     screenings: [
       { format: "Standard", amenities: ["Reserved seating", "Closed caption"], reserved_seating: true, showtimes: [
-        { local_date: "2026-10-02", local_time: "19:00", time_text: "7:00p", status: "available", site_status: "available", showtime_id: 900001 },
-        { local_date: "2026-10-02", local_time: "21:40", time_text: "9:40p", status: "available", site_status: "available", showtime_id: 900010 }
+        { local_date: "2026-10-02", local_time: "19:00", time_text: "7:00p", status: "available", site_status: "available", showtime_id: 900001, ticket_preview: preview("19:00", 900001) },
+        { local_date: "2026-10-02", local_time: "21:40", time_text: "9:40p", status: "available", site_status: "available", showtime_id: 900010, ticket_preview: preview("21:40", 900010) }
       ] },
-      { format: "IMAX", amenities: [], reserved_seating: false, showtimes: [{ local_date: "2026-10-02", local_time: "19:00", time_text: "7:00p", status: "available", site_status: "available", showtime_id: 900011 }] }
+      { format: "IMAX", amenities: [], reserved_seating: false, showtimes: [{ local_date: "2026-10-02", local_time: "19:00", time_text: "7:00p", status: "available", site_status: "available", showtime_id: 900011, ticket_preview: { tool: "get_ticket_offers", registered: null, reason: "The site does not confirm reserved seating for this screening.", input: null } }] }
     ]
   });
   const text = JSON.stringify(r);
@@ -416,6 +460,11 @@ test("get_movie_showtimes separates empty dates, unknown movies or ZIPs and date
   assert.deepEqual([r.status, r.error_kind], ["error", "not_found"]);
   r = await harness("get_movie_showtimes", { route: unknown }).run({ movie_id: "999999999", zip: "60601" });
   assert.deepEqual([r.status, r.error_kind], ["error", "not_found"]);
+  for (const selectedDate of [undefined, "2026-02-30", ["2026-10-02"]]) {
+    const h = harness("get_movie_showtimes", { route: () => ({ status: 200, body: { ...MOVIE_CALENDAR, movieCalendar: { ...MOVIE_CALENDAR.movieCalendar, selectedDate } } }) });
+    assert.equal((await h.run({ movie_id: "100001", zip: "60601" })).error_kind, "site_error");
+    assert.deepEqual(paths(h), ["/napi/movieCalendar/movie-100001?postalCode=60601&zip=60601"]);
+  }
   const shifted = GROUPINGS(); shifted.theaterShowtimes.date = "2026-10-09";
   r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/theaterShowtimeGroupings/") ? { status: 200, body: shifted } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
   assert.deepEqual([r.status, r.error_kind], ["error", "site_error"]);
@@ -463,13 +512,45 @@ test("showtime statuses map every site word seen live and pass unknown words thr
   assert.deepEqual(r.theaters[0].screenings[0].showtimes.map(t => [t.status, t.site_status]), expected);
 });
 
+test("ticket preview reports unavailable screenings and tool registration on the current page", async () => {
+  const name = "get_theater_showtimes";
+  for (const [modelContext, registered] of [
+    [{ getTools: () => [{ name }] }, false],
+    [{ getTools: () => { throw new Error("unreadable registry"); } }, null]
+  ]) {
+    const result = await harness(name, { modelContext }).run({ theater_id: "AAAAA" });
+    const action = result.movies[0].screenings[0].showtimes[0].ticket_preview;
+    assert.equal(action.registered, registered);
+    if (registered === false) {
+      assert.equal(action.input, null);
+      assert.match(action.reason, /registered/i);
+    } else {
+      assert.ok(action.input);
+    }
+  }
+  const showtimes = [
+    showtime({ type: "soldout" }), showtime({ expired: true }), showtime({ isSoldOut: null }),
+    showtime({ id: null }), showtime({ ticketingDate: "2026-10-04+19:00" }), showtime({ ticketingDate: ["2026-10-02+19:00"] })
+  ];
+  const m = movie(100001, "Example Movie", [["Standard", group(showtimes)], ["X".repeat(101), group([showtime()])]]);
+  const route = path => path.includes("theaterMovieShowtimes") && { status: 200, body: THEATER_DAY({ movies: [m] }) };
+  const r = await harness(name, { route }).run({ theater_id: "AAAAA" });
+  for (const group of r.movies[0].screenings) for (const { ticket_preview } of group.showtimes) {
+    assert.equal(ticket_preview.input, null);
+    assert.ok(ticket_preview.reason);
+  }
+});
+
 test("showtimes after midnight keep the next calendar date, and a missing id or ticketing flag is null or false", async () => {
   const late = showtime({ id: undefined, date: "12:15a", ticketingDate: "2026-10-03+00:15" });
   delete late.id;
   const theaterDay = THEATER_DAY(); theaterDay.viewModel.movies = [movie(100001, "Late Movie", [["Standard", group([late])]])];
   delete theaterDay.viewModel.theater.details.isTicketing; delete theaterDay.viewModel.theater.details.hasReservedSeating;
   let r = await harness("get_theater_showtimes", { route: path => (path.startsWith("/napi/theaterMovieShowtimes/") ? { status: 200, body: theaterDay } : null) }).run({ theater_id: "AAAAA", date: "2026-10-02" });
-  assert.deepEqual(r.movies[0].screenings[0].showtimes[0], { local_date: "2026-10-03", local_time: "00:15", time_text: "12:15a", status: "available", site_status: "available", showtime_id: null });
+  const { ticket_preview, ...time } = r.movies[0].screenings[0].showtimes[0];
+  assert.equal(ticket_preview.input, null);
+  assert.ok(ticket_preview.reason);
+  assert.deepEqual(time, { local_date: "2026-10-03", local_time: "00:15", time_text: "12:15a", status: "available", site_status: "available", showtime_id: null });
   assert.deepEqual([r.theater.ticketing_available, r.theater.has_reserved_seating], [false, false]);
   const grouped = GROUPINGS(); grouped.theaterShowtimes.theaters = [groupingTheater("CCCCC", "Late Cinema", { isTicketing: undefined, variants: [{ filmFormatHeader: "Standard", amenityGroups: [group([late])] }] })];
   r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/theaterShowtimeGroupings/") ? { status: 200, body: grouped } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
@@ -539,7 +620,7 @@ test("links written with a backslash or another origin never leave www.fandango.
   r = await harness("get_movie_showtimes", { route: path => (path.startsWith("/napi/theaterShowtimeGroupings/") ? { status: 200, body: grouped } : null) }).run({ movie_id: "100001", zip: "60601", date: "2026-10-02" });
   assert.deepEqual(r.theaters.map(t => t.theater_id), ["DDDDD"]);
   r = await harness("search_theaters", { route: () => ({ status: 200, body: { ...NEARBY, theaters: [theaterRecord("FFFFF", "Backslash", { theaterPageUrl: "/\\elsewhere.example/x-fffff/theater-page" })] } }) }).run({ zip: "60601" });
-  assert.equal(r.status, "no_results");
+  assert.deepEqual([r.status, r.error_kind], ["error", "site_error"]);
 });
 
 test("get_movie_showtimes returns exactly limit theaters and marks truncation only when some were cut", async () => {
@@ -721,8 +802,9 @@ test("movie showtimes distinguish unreadable theaters from a day without screeni
   };
   const empty = groupingTheater("EMPTY", "Empty Cinema", { variants: [] });
   assert.equal((await resultFor([empty])).status, "no_showtimes");
-  const unreadable = groupingTheater("BROKE", "Unreadable Cinema", { theaterPageUrl: null });
-  assert.equal((await resultFor([empty, unreadable])).error_kind, "site_error");
+  const unreadable = groupingTheater("BROKE", "Unreadable Cinema", { theaterPageUrl: "/another-cinema-valid/theater-page" });
+  assert.equal((await resultFor([unreadable])).error_kind, "site_error");
+  assert.equal((await resultFor([empty, { ...unreadable, theaterPageUrl: null }])).error_kind, "site_error");
   const partial = await resultFor([groupingTheater("VALID", "Readable Cinema"), unreadable]);
   assert.deepEqual(partial.theaters.map(t => t.theater_id), ["VALID"]);
   assert.equal(partial.truncated, true);

@@ -363,18 +363,19 @@
       if (!fdIsDate(showingDate) || ![0, 86400000].includes(Date.parse(input.date) - Date.parse(showingDate))) return { error: fdFail("invalid_input", "showing_date must be date or the previous calendar day.") };
       return { showingDate };
     };
+    const fdRecordId = value => typeof value === "string" || Number.isSafeInteger(value) ? String(value) : null;
     const fdResolveScreening = async (input, showingDate, signal) => {
       const data = await fdApi("/napi/theaterMovieShowtimes/" + input.theater_id.toUpperCase() + "?chainCode=&startDate=" + showingDate + "&isdesktop=true&partnerRestrictedTicketing=", signal);
       const vm = data?.viewModel, details = vm?.theater?.details;
       if (!vm && data?.error === true) throw { kind: "not_found" };
       const theaterId = input.theater_id.toUpperCase();
       const theaterUrl = fdPageUrl(details?.theaterPageUrl, new RegExp("-" + theaterId + "/theater-page/?$", "i"));
-      if (!details || String(details.id).toUpperCase() !== theaterId || !theaterUrl || !fdText(details.name) || !Array.isArray(vm.movies)) throw { kind: "site_changed" };
+      if (!details || fdRecordId(details.id)?.toUpperCase() !== theaterId || !theaterUrl || !fdText(details.name) || !Array.isArray(vm.movies)) throw { kind: "site_changed" };
       if (vm.date !== showingDate || !vm.movies.length) throw { kind: "showtime_unavailable" };
       if (details.isTicketing !== true) throw { kind: "showtime_unavailable" };
       const matches = [];
       for (const m of vm.movies) {
-        if (String(m?.id) !== input.movie_id || !fdText(m.title)) continue;
+        if (fdRecordId(m?.id) !== input.movie_id || !fdText(m.title)) continue;
         for (const v of Array.isArray(m.variants) ? m.variants : []) {
           if (typeof v?.filmFormatHeader !== "string" || v.filmFormatHeader.trim() !== input.format.trim()) continue;
           for (const g of Array.isArray(v.amenityGroups) ? v.amenityGroups : []) for (const s of Array.isArray(g?.showtimes) ? g.showtimes : []) {
@@ -383,6 +384,7 @@
           }
         }
       }
+      if (!matches.length && vm.movies.some(m => fdRecordId(m?.id) === null)) throw { kind: "site_changed" };
       if (!matches.length) throw { kind: "showtime_unavailable" };
       if (matches.length !== 1) throw { kind: "ambiguous_showtime" };
       const { movie, group, show } = matches[0];

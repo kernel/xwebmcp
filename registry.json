@@ -1906,7 +1906,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Nearby screenings on one showing day. Theater pagination, unreadable records, sold-out status, incomplete display times, calendar failures and date matching await live verification.",
+      "notes": "Nearby screenings on one showing day. Theater pagination, unreadable records, sold-out status, incomplete display times, calendar failures, date matching and ticket-preview inputs await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1920,7 +1920,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "One theater's showtimes, paged by movie. Movie links, theater identity, sold-out status, incomplete display times, calendar failures and pagination await live verification.",
+      "notes": "One theater's showtimes, paged by movie. Movie links, theater identity, sold-out status, incomplete display times, unreadable movie records, calendar failures, pagination and ticket-preview inputs await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1934,7 +1934,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Reserved-seat preview with prices and fees. Occupied seats can omit their area. The full trimmed screening format must match before reading the seat map. These changes await live verification.",
+      "notes": "Reserved-seat preview with prices and fees. Occupied seats can omit their area. Scalar theater and movie ids and the full trimmed screening format must match before reading the seat map. These changes await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1962,7 +1962,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Uncommitted ticket and seat proposals for one reserved screening. The full trimmed format must match before preparing a plan. Occupied seats may omit their area. These changes await live verification.",
+      "notes": "Uncommitted ticket and seat proposals for one reserved screening. Scalar theater and movie ids and the full trimmed format must match before preparing a plan. Occupied seats may omit their area. These changes await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
@@ -1990,7 +1990,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Nearby theaters by US ZIP or city and state. Some city spellings require a ZIP instead. The revised handling of cancellation during a response read awaits live verification.",
+      "notes": "Nearby theaters by US ZIP or city and state. Some city spellings require a ZIP instead. Venue link matching, omitted venues, output limits and cancellation await live verification.",
       "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
     },
     {
