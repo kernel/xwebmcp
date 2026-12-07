@@ -4,7 +4,7 @@
   tool: {
     name: "lookup_ip",
     title: "Look up an IP address on ipwho.is",
-    description: "Look up approximate geolocation, network (ASN, ISP, organization) and timezone for one IPv4 or IPv6 address through ipwho.is's free JSON endpoint, or for the browser's own public egress address when ip is omitted (the proxy or network this browser uses, which is not necessarily the user's). Sends exactly one GET request to https://ipwho.is per call, with no retries, no API key and no cookies. It does not navigate or read the page; after an HTTP 429 it keeps a cooldown marker on the page's window object and refuses further requests from that document until the wait has passed, because the free endpoint allows 1,000 requests per day per client IP. The location comes from IP databases and is approximate; it does not prove where a device or person physically is. The free endpoint returns no VPN/proxy/Tor, currency or native-language data, and private, loopback and other reserved addresses come back as reserved_range. Read-only.",
+    description: "Look up approximate geolocation, network (ASN, ISP, organization) and timezone for one IPv4 or IPv6 address through ipwho.is's free JSON endpoint, or for the browser's own public egress address when ip is omitted (the proxy or network this browser uses, which is not necessarily the user's). Sends at most one GET request per call to https://ipwho.is, with no retries, no API key and no cookies. It does not navigate or read the page; after an HTTP 429 it keeps a cooldown marker on the page's window object and refuses further requests from that document until the wait has passed, because the free endpoint allows 1,000 requests per day per client IP. The location comes from IP databases and is approximate; it does not prove where a device or person physically is. The free endpoint returns no VPN/proxy/Tor, currency or native-language data, and private, loopback and other reserved addresses come back as reserved_range. Read-only.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -52,7 +52,7 @@
             connection: {
               type: "object", additionalProperties: false, required: ["asn", "organization", "isp", "domain"],
               properties: {
-                asn: { type: ["integer", "null"], description: "Autonomous system number." },
+                asn: { type: ["integer", "null"], minimum: 0, maximum: 4294967295, description: "Autonomous system number." },
                 organization: { type: ["string", "null"] },
                 isp: { type: ["string", "null"] },
                 domain: { type: ["string", "null"] }
@@ -77,7 +77,7 @@
             status: { const: "error" },
             error_kind: {
               enum: ["invalid_input", "invalid_ip", "reserved_range", "rate_limited", "gated", "network_error", "site_error", "site_changed"],
-              description: "invalid_input: rejected before any request. invalid_ip and reserved_range: the site answered for this address. rate_limited: HTTP 429 or the cooldown after one. gated: HTTP 403. network_error: no answer from the site. site_error: another HTTP or application error. site_changed: the response is oversized, not JSON, or lacks the expected fields or the requested address."
+              description: "invalid_input: rejected before any request. invalid_ip and reserved_range: the site answered for this address. rate_limited: HTTP 429 or the cooldown after one. gated: HTTP 403. network_error: the request timed out or failed before the full response was received. site_error: another HTTP or application error. site_changed: the response is oversized, not JSON, or lacks the expected fields or the requested address."
             },
             error_message: { type: "string", minLength: 1 },
             retry_after_seconds: { type: ["integer", "null"], description: "rate_limited only: seconds remaining on the document's cooldown. null when a missing or invalid Retry-After caused the default wait of 300 seconds." }
@@ -144,7 +144,9 @@
         controller.abort();
       }
     } catch {
-      return fail("network_error", controller.signal.aborted ? "ipwho.is did not answer within 10 seconds." : "The request to ipwho.is failed before a response arrived.");
+      if (controller.signal.aborted) return fail("network_error", "The ipwho.is lookup timed out after 10 seconds.");
+      if (response) return fail("network_error", "The ipwho.is response body was interrupted.");
+      return fail("network_error", "The request to ipwho.is failed before a response arrived.");
     } finally {
       clearTimeout(timer);
     }
@@ -207,7 +209,7 @@
     }
     const str = v => (typeof v === "string" && v ? [...v].slice(0, 200).join("") : null);
     const coordinate = (value, limit) => Number.isFinite(value) && Math.abs(value) <= limit ? value : null;
-    const int = v => (Number.isInteger(v) ? v : null);
+    const int = (v, min = -Infinity, max = Infinity) => Number.isInteger(v) && v >= min && v <= max ? v : null;
     const bool = v => (typeof v === "boolean" ? v : null);
     const flat = v => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
     const country = typeof body.country === "string" ? str(body.country.trim()) : null;
@@ -232,7 +234,7 @@
         latitude: coordinate(body.latitude, 90), longitude: coordinate(body.longitude, 180),
         is_eu: bool(body.is_eu), calling_code: str(body.calling_code), capital: str(body.capital)
       },
-      connection: { asn: int(connection.asn), organization: str(connection.org), isp: str(connection.isp), domain: str(connection.domain) },
+      connection: { asn: int(connection.asn, 0, 4294967295), organization: str(connection.org), isp: str(connection.isp), domain: str(connection.domain) },
       timezone: { id: str(timezone.id), abbreviation: str(timezone.abbr), is_dst: bool(timezone.is_dst), offset_seconds: int(timezone.offset), utc_offset: str(timezone.utc) },
       observed_at: new Date().toISOString()
     };

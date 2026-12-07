@@ -31,6 +31,7 @@ function conforms(schema, value) {
       if (schema.additionalProperties === false && Object.keys(value).some(key => !(key in schema.properties))) return false;
     }
   }
+  if (typeof value === "number" && (value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity))) return false;
   if (typeof value === "string") {
     if (value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? Infinity)) return false;
     if (schema.pattern && !new RegExp(schema.pattern).test(value)) return false;
@@ -298,6 +299,7 @@ test("a changed response shape is site_changed, never an empty success", async (
 test("a failed fetch and a timeout are network_error and are not retried", async () => {
   const failed = await run({ ip: "192.0.2.1" }, { fetch: () => { throw new TypeError("Failed to fetch"); } });
   assert.equal(failed.result.error_kind, "network_error");
+  assert.match(failed.result.error_message, /before a response arrived/);
   assert.equal(failed.calls.fetch.length, 1);
 
   const slow = harness({ fetch: (url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })))) });
@@ -432,9 +434,16 @@ test("values of the wrong type or length become null or are capped", async () =>
   assert.ok(conforms(definition.tool.outputSchema, result));
 });
 
-test("a fractional ASN and an out-of-range number become null", async () => {
-  const fractional = await run({ ip: "192.0.2.44" }, { fetch: () => reply(200, siteBody({ connection: { asn: 64500.5, org: "Example", isp: "Example", domain: "example.test" } })) });
-  assert.equal(fractional.result.connection.asn, null);
+test("only unsigned 32-bit integers are returned as ASNs", async () => {
+  for (const [asn, expected] of [[0, 0], [4294967295, 4294967295], [-1, null], [4294967296, null], [64500.5, null]]) {
+    const { result } = await run({}, { fetch: () => reply(200, siteBody({ connection: { asn } })) });
+    assert.equal(result.status, "ok");
+    assert.equal(result.connection.asn, expected, String(asn));
+    assert.ok(conforms(definition.tool.outputSchema, result), String(asn));
+  }
+});
+
+test("a non-finite latitude becomes null", async () => {
   // JSON.parse turns 1e999 into Infinity; JSON.stringify in reply() would hide it, so the body is raw text.
   const raw = JSON.stringify(siteBody({ latitude: 0 })).replace('"latitude":0', '"latitude":1e999');
   // plain() would turn Infinity into null by itself, so the unconverted result is checked.
@@ -482,6 +491,18 @@ test("output schema rejects extra fields and success results without location", 
   assert.equal(conforms(definition.tool.outputSchema, good), false);
   assert.equal(conforms(definition.tool.outputSchema, { status: "error", error_kind: "rate_limited", error_message: "x", extra: 1 }), false);
   assert.equal(conforms(definition.tool.outputSchema, { status: "error", error_kind: "nope", error_message: "x" }), false);
+});
+
+test("output schema rejects out-of-range latitude and ASNs", async () => {
+  const { result } = await run({});
+  const schema = definition.tool.outputSchema;
+  assert.ok(conforms(schema, result));
+  const invalidLatitude = { ...result, location: { ...result.location, latitude: 91 } };
+  assert.equal(conforms(schema, invalidLatitude), false, "latitude 91");
+  for (const asn of [-1, 4294967296]) {
+    const invalid = { ...result, connection: { ...result.connection, asn } };
+    assert.equal(conforms(schema, invalid), false, String(asn));
+  }
 });
 
 test("data for a different address than requested is site_changed", async () => {
@@ -560,6 +581,17 @@ test("a body split across chunks, even inside a multibyte character, is decoded 
   const { result } = await run({ ip: "192.0.2.1" }, { fetch: () => reply(200, "", {}, pieces) });
   assert.equal(result.status, "ok");
   assert.equal(result.location.city, "Zürich 東京");
+});
+
+test("an interrupted HTTP 200 body reports a body read failure without retrying", async () => {
+  function* chunks() {
+    yield new TextEncoder().encode("{");
+    throw new TypeError("connection reset");
+  }
+  const { result, calls } = await run({}, { fetch: () => reply(200, "", {}, chunks()) });
+  assert.equal(result.error_kind, "network_error");
+  assert.match(result.error_message, /response body was interrupted/);
+  assert.equal(calls.fetch.length, 1);
 });
 
 test("a body read that stalls after the headers hits the same timeout", async () => {
