@@ -166,7 +166,22 @@
           max_party_size: int(r.features?.reservationMaxPartySize), has_takeout: flag(r.hasTakeout), has_private_dining: flag(r.privateDining?.hasPrivateDining), phone: str(r.contactInformation?.formattedPhoneNumber)
         });
       }
-      if (!restaurants.length) return { status: "no_results", query: normalized, observed_at: observedAt, message: page === 1 ? "OpenTable found no restaurants matching this search." : "OpenTable returned no restaurants on page " + page + "; the search has fewer pages, so try a lower page." };
+      if (!restaurants.length) {
+        const near = str(search.metro?.name, 100);
+        const area = near ? " in " + near : "";
+        let message;
+        if (page > 1) {
+          message = "OpenTable returned no usable restaurants on page " + page + ". Try a lower page.";
+        } else if (search.totalRestaurantCount !== 0 || shown.length) {
+          const matches = search.totalRestaurantCount === 1 ? "match" : "matches";
+          message = "OpenTable reports " + search.totalRestaurantCount + " " + matches + area + ". Page 1 has no usable restaurant details.";
+        } else {
+          message = "OpenTable found no restaurants matching this search" + area + ". It searches near the browser's location when it does not recognize the place in the query. " +
+            "If you meant somewhere else, search again with a shorter name and the city. For a specific restaurant, call get_restaurant with a known /r/<slug> profile URL. " +
+            "For a multiword name, you can also try its hyphenated short address '/<name-as-slug>'. Check the returned name and address.";
+        }
+        return { status: "no_results", query: normalized, observed_at: observedAt, message };
+      }
       const metro = search.metro && typeof search.metro === "object" ? search.metro : null;
       const location = (metro || num(search.latitude) !== null) ? { metro_id: int(metro?.metroId ?? search.metroId), metro_name: str(metro?.name), latitude: num(search.latitude), longitude: num(search.longitude) } : null;
       return {
