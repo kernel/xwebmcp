@@ -676,3 +676,40 @@ test("search waits for the selected departure date without resubmitting", async 
   assert.equal(waits, 1);
   assert.equal(p.clicks.filter(s => s.includes("type=submit")).length, 1);
 });
+
+test("search waits for date-bound, consistent empty-result evidence", async () => {
+  const dateButton = date => `<div id="weeklyCarousel"><button class="selected-slide" id="carousel-${date}"></button></div>`;
+  const notice = '<h2 role="alert">No flights found</h2>';
+  for (const [selected, markup] of [
+    [false, '<span class="result-count">0 results</span>'], [false, notice],
+    [true, '<span class="result-count">1 result</span>' + notice],
+    [true, '<div class="flight-row"><span class="per-pax-amount">10K</span></div>' + notice]
+  ]) {
+    const p = searchHarness(true);
+    const doc = new Document((selected ? dateButton(p.input.departDate) : "") + markup);
+    const settled = p.resultsDocument.querySelectorAll.bind(p.resultsDocument);
+    let waits = 0;
+    p.resultsDocument.querySelectorAll = s => waits ? settled(s) : doc.querySelectorAll(s);
+    p.globals.waitMs = async () => { assert.equal(++waits, 1); };
+    assert.equal((await p.def.execute(p.input)).status, "ok", markup);
+    assert.equal(waits, 1);
+    assert.equal(p.clicks.filter(s => s.includes("type=submit")).length, 1);
+  }
+});
+
+for (const award of [false, true]) test(`only displayed airports identify a ${award ? "miles" : "cash"} option`, async () => {
+  const r = row({ award });
+  const route = new Document('<div class="origin"><span class="city-code" hidden>DFW</span><span class="city-code">DAL</span></div><div class="destination"><span class="city-code" hidden>ORD</span><span class="city-code">MDW</span></div>');
+  const all = r.querySelectorAll;
+  r.querySelectorAll = s => s.endsWith(".city-code") ? route.querySelectorAll(s) : all(s);
+  r.querySelector = s => r.querySelectorAll(s)[0] ?? null;
+  const search = searchHarness(award, { rows: [r] });
+  const found = await search.def.execute(search.input);
+  assert.equal(found.status, "alternatives_only");
+  assert.deepEqual([found.flights[0].departureAirport, found.flights[0].arrivalAirport], ["DAL", "MDW"]);
+  const p = page({ award, rows: [r] });
+  const { options: [option] } = await p.run("get_fare_options", {});
+  assert.deepEqual([option.origin, option.destination], ["DAL", "MDW"]);
+  route.querySelectorAll(".destination .city-code")[1].textContent = "DFW";
+  assert.equal((await p.run("prepare_itinerary", { option_id: option.option_id })).status, "stale_selection");
+});

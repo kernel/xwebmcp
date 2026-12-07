@@ -304,22 +304,13 @@
           const { total } = state;
           const dates = [...document.querySelectorAll('#weeklyCarousel button.selected-slide[id^="carousel-"]')].filter(visible);
           const dateMatches = dates.length === 1 && dates[0].id === `carousel-${expected.departDate}`;
-          if (dates.length && !dateMatches) return { kind: "unconfirmed_date" };
-          if (total === 0) return { kind: "no_results", total };
-          if (total === null || ![...document.querySelectorAll(selector)].some(e => visible(e) && e.textContent.trim())) {
-            const empty = [
-              ...notices,
-              ...[...document.querySelectorAll(".no-results h2")]
-                .filter(visible)
-                .map((e) => e.textContent.trim()),
-            ].find((t) =>
-              /no flights (are |were )?(available|found)|could(n.t| not) find (any )?flights|no results/i.test(
-                t,
-              ),
-            );
-            if (empty) return { kind: "no_results", total: 0 };
-            return { kind: searchFailed() ? "error" : "waiting" };
-          }
+          const emptyNotice = [...notices, ...[...document.querySelectorAll(".no-results h2")]
+            .filter(visible).map(e => e.textContent.trim())].some(t =>
+            /no flights (are |were )?(available|found)|could(n.t| not) find (any )?flights|no results/i.test(t));
+          const hasPrice = [...document.querySelectorAll(selector)].some(e => visible(e) && e.textContent.trim());
+          if (emptyNotice && (total > 0 || hasPrice)) return { kind: "waiting" };
+          if (total === 0 || emptyNotice) return dateMatches ? { kind: "no_results", total: 0 } : { kind: "unconfirmed_date" };
+          if (total === null || !hasPrice) return { kind: searchFailed() ? "error" : "waiting" };
           if (!dateMatches) return { kind: "unconfirmed_date" };
           const text = (e) =>
             (e?.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -331,6 +322,7 @@
             const offered = [...row.querySelectorAll("button.btn-flight")].filter(b => visible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
             if (!offered.length) continue;
             const get = (sel) => text(row.querySelector(sel));
+            const displayed = (sel) => text([...row.querySelectorAll(sel)].find(visible));
             const numbers = [
               ...row.querySelectorAll(".flight-number"),
             ].map(text);
@@ -347,7 +339,7 @@
             );
             const transportTypes = expected.pay_with === "miles" && !modes.length ? numbers.map(() => "unknown") : modes;
             const time = (sel) => {
-              const raw = text([...row.querySelectorAll(sel)].find(visible)),
+              const raw = displayed(sel),
                 m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
               if (!m) throw Error(`Row ${index + 1}: missing time`);
               return {
@@ -418,8 +410,8 @@
               stops = /Nonstop/i.test(stopText)
                 ? 0
                 : Number(stopText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
-            const departureAirport = get(".origin .city-code"),
-              arrivalAirport = get(".destination .city-code");
+            const departureAirport = displayed(".origin .city-code"),
+              arrivalAirport = displayed(".destination .city-code");
             if (
               !numbers.length || numbers.length > 6 ||
               transportTypes.length !== numbers.length ||
