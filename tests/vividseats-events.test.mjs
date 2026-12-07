@@ -455,6 +455,8 @@ test("search_events never returns search-page results without a filter the calle
   const result = await harness("search_events", { route: proxy404, pages: searchPage }).run({ query: "band" });
   assert.equal(result.error_kind, "site_error");
   assert.match(result.error_message, /cannot apply exclude_parking/);
+  const unrelatedParams = () => ({ html: nextData({ initialProductionListParams: { excludeParking: true }, initialAllProductionListData: productions([production(6001, "Example Band")]) }) });
+  assert.equal((await harness("search_events", { route: proxy404, pages: unrelatedParams }).run({ query: "band" })).error_kind, "site_error");
   for (const input of [{ query: "band", location: "Springfield, IL" }, { query: "band", latitude: 39.8, longitude: -89.65 }, { query: "band", page: 2 }, { query: "band", sort: "popular" }, { start_date: "2099-10-01" }]) {
     const other = harness("search_events", { route: proxy404, pages: () => { throw new Error("the search page must not be read for " + JSON.stringify(input)); } });
     assert.equal((await other.run(input)).error_kind, "site_error", JSON.stringify(input));

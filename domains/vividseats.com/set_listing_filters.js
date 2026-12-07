@@ -515,13 +515,13 @@
           const unmet = (current, selectedZones) => given.filter(key => {
             if (key === "zones") return !sameSet(selectedZones, wantZones);
             if (key === "perks") return !sameSet(current.perks, wantPerks);
-            if (key === "clear") return current.quantity !== null || current.min_price !== null || current.max_price !== null || current.deal_score_min !== null || current.perks.length > 0 || selectedZones.length > 0;
+            if (key === "clear") return !/^Any Quantity$/i.test(current.quantity_label || "") || current.min_price !== null || current.max_price !== null || current.deal_score_min !== null || current.perks.length > 0 || selectedZones.length > 0;
             return current[key] !== args[key];
           });
           const missing = unmet(view, before.snapshot.selectedZones);
           if (!missing.length) return done(env, "unchanged", false, "The page already shows these filters. Nothing was pressed.", given);
           const unavailable = message => done(env, "unavailable", false, message, given.filter(key => !missing.includes(key)), missing);
-          if (args.clear && !controls.clear) return unavailable("The page still has active settings and offers no Clear button.");
+          if (args.clear && !controls.clear) return unavailable("The page offers no Clear button and does not show that every setting is reset.");
           const zoneToggles = wantZones ? view.zones.filter(z => z.selected !== wantZones.includes(z.id)) : [];
           const perkToggles = wantPerks ? Object.keys(VSL_PERKS).filter(k => view.perks.includes(k) !== wantPerks.includes(k)) : [];
           const priceSteps = [

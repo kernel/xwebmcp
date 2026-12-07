@@ -446,6 +446,9 @@ test("a remembered quantity without a Clear control stays visible as unavailable
   p.render();
   const out = await invoke(p, "set_listing_filters", { clear: true });
   assert.deepEqual([out.status, out.clicked, out.view.quantity], ["unavailable", false, 2]);
+  p.document.querySelector('[data-testid="show-quantity-filter-button"]').remove();
+  const unreadable = await invoke(p, "set_listing_filters", { clear: true });
+  assert.deepEqual([unreadable.status, unreadable.not_applied], ["unavailable", ["clear"]]);
 });
 
 test("a panel still loading after a sort cannot confirm the new order", async () => {

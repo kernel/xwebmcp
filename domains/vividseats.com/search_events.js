@@ -201,7 +201,7 @@
         let props = null;
         try { props = JSON.parse(tag[1]).props.pageProps; } catch { return null; }
         const data = props?.initialProductionListData ?? props?.initialAllProductionListData;
-        const params = props?.initialProductionListParams ?? props?.initialAllProductionListParams ?? {};
+        const params = (props?.initialProductionListData != null ? props.initialProductionListParams : props?.initialAllProductionListParams) ?? {};
         let url = null;
         try { url = new URL(res.url || path, ORIGIN); } catch { /* keep null */ }
         return data && Array.isArray(data.items) && Number.isInteger(data.total) && url && url.origin === ORIGIN ? { data, params, url } : null;
