@@ -48,7 +48,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Current-page cash or award cabin fares and the loaded nearby-date calendar on outbound choose-flights; offset pagination of rendered rows, no requests, clicks or selection. Back to draft after review fixes (classify login.aa.com as login_required, reject zero fare amounts, accept omitted input, remove unused stale_selection from error enum). Needs fresh independent QA."
+      "notes": "Current-page cash or award cabin fares and the loaded nearby-date calendar on outbound choose-flights; offset pagination of rendered rows, no requests, clicks or selection. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
     },
     {
       "domain": "aa.com",
@@ -192,7 +192,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Read-only exact-option preview; no booking, hold or executable confirmation. Back to draft after review fixes (align description and handoff_steps with existing aa.com fare/seat tools while keeping purchase/hold manual; classify login.aa.com as login_required; reject zero fare amounts). Needs fresh independent QA."
+      "notes": "Read-only exact-option preview; no booking, hold or executable confirmation. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
     },
     {
       "domain": "aa.com",
@@ -206,7 +206,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Cash or opt-in award miles plus taxes for 1-9 adults; up to 100 first-page outbound rows, no fare selection, session-query-free results URL. CDP because it submits the homepage search form and returns rows parsed from the choose-flights page it lands on. Back to draft after review fixes (skip aria-disabled fare buttons, filter empty operatingAirlines entries before slicing). Needs fresh independent QA."
+      "notes": "Cash or opt-in award miles plus taxes for 1-9 adults; up to 100 first-page outbound rows, no fare selection, session-query-free results URL. CDP because it submits the homepage search form and returns rows parsed from the choose-flights page it lands on. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
     },
     {
       "domain": "aa.com",

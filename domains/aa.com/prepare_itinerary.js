@@ -167,9 +167,9 @@
       if (!departure_date || !aaValidDate(departure_date) || (expected && departure_date !== expected.departDate)) return { kind: "unconfirmed_date" };
       if (empty) return { kind: "no_results" };
       const awardRows = [...document.querySelectorAll(".flight-row")].filter(aaVisible);
-      const award = awardRows.length > 0;
+      const award = awardRows.length > 0 || [...document.querySelectorAll('#btn-miles[aria-pressed="true"]')].some(aaVisible);
       if (expected && award !== (expected.pay_with === "miles")) return { kind: "loading" };
-      const rows = award ? awardRows : [...document.querySelectorAll(".slice-details")].filter(aaVisible);
+      const rows = awardRows.length ? awardRows : [...document.querySelectorAll(".slice-details")].filter(aaVisible);
       if (!rows.length) return { kind: "missing_rows" };
       return { kind: "results", total, departure_date, award, selected, ...aaReadRows(rows, award, departure_date) };
     };
@@ -188,7 +188,7 @@
           .filter(({ raw }) => raw);
         if (!buttons.length) continue;
         if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
-        const matrix = !award && [...row.querySelectorAll(".matrix-flight-card")].some(aaVisible);
+        const matrix = [...row.querySelectorAll(".matrix-flight-card")].some(aaVisible);
         const origin = displayed(row, matrix ? ".departure-airport-code .airport-code" : ".origin .city-code");
         const destination = displayed(row, matrix ? ".arrival-airport-code .airport-code" : ".destination .city-code");
         const flight_numbers = [...row.querySelectorAll(".flight-number")].filter(aaVisible).map(aaText);
@@ -201,15 +201,18 @@
         };
         const departure = time(matrix ? ".departure-time" : award ? ".origin .flt-times" : ".origin .time");
         const arrival = time(matrix ? ".arrival-time" : award ? ".destination .flt-times" : ".destination .time");
-        const duration = displayed(row, ".duration"), hours = duration.match(/(\d+)h/), minutes = duration.match(/(\d+)m/);
+        const summary = matrix && [...row.querySelectorAll(".duration-stops")].find(aaVisible);
+        const duration = summary ? [...summary.childNodes].filter(n => n.nodeType === 3).map(aaText).join(" ").trim() : displayed(row, ".duration");
+        const hours = duration.match(/(\d+)h/), minutes = duration.match(/(\d+)m/);
         const duration_minutes = matrix && !duration ? null : Number(hours?.[1] ?? 0) * 60 + Number(minutes?.[1] ?? 0);
-        const stopsText = displayed(row, matrix ? ".duration-stops .bullet" : ".stops"), stops = /Nonstop/i.test(stopsText) ? 0 : Number(stopsText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
+        const stopsText = summary ? displayed(summary, "app-stops-tooltip .nonstop, app-stops-tooltip .btn-stops") : displayed(row, ".stops");
+        const stops = /^Nonstop\b/i.test(stopsText) ? 0 : Number(stopsText.match(/^(\d+)\s+stops?\b/i)?.[1] ?? NaN);
         const modes = [...row.querySelectorAll(".transportation-type")].filter(aaVisible).map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
         const transport_types = award && !modes.length ? flight_numbers.map(() => "unknown") : modes;
         if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || (duration_minutes !== null && (duration_minutes < 1 || duration_minutes > 10000))) throw Error(`Row ${row_index + 1}: incomplete flight data`);
         const fares = [];
         for (const { fare_index, button, raw } of buttons) {
-          const fare_label = aaText(button.querySelector(award ? ".hidden-product-type" : ".hidden-product-group"));
+          const fare_label = aaText(button.querySelector(award && !matrix ? ".hidden-product-type" : ".hidden-product-group"));
           const basisText = aaText(button.querySelector(award ? ".trip-type" : ".a11y-drawer-button-text"));
           const trip_type = /Round trip/i.test(basisText) ? "round_trip" : /One way/i.test(basisText) ? "one_way" : null;
           if (!fare_label || fare_label.length > 80 || !trip_type || (!award && !/per person/i.test(basisText))) throw Error("Unrecognized fare basis");
