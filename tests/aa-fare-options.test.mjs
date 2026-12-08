@@ -844,6 +844,7 @@ for (const award of [false, true]) for (const [duration, label, stops, minutes] 
   const [option] = listed.options;
   assert.deepEqual([option.amount, option.fare_label, option.stops, option.duration_minutes], [award ? 10500 : 119, "Main", stops, minutes]);
   assert.equal(option.tax_amount, award ? 5.6 : null);
+  assert.equal(option.price_is_from, true);
   const preview = await p.run("prepare_itinerary", { option_id: option.option_id });
   assert.equal(preview.status, "prepared");
   assert.deepEqual(preview.option, option);

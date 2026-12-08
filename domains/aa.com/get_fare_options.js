@@ -249,7 +249,7 @@
             departure_time: departure.value, arrival_time: arrival.value, arrival_day_offset: arrival.offset,
             duration_minutes, stops, fare_label, trip_type, payment: award ? "miles" : "cash",
             amount: parsed.value, currency_symbol: award ? addon[1].trim() : parsed.symbol, tax_amount,
-            per_person: true, price_is_from: !award
+            per_person: true, price_is_from: !award || /\bfrom\b/i.test(basisText)
           };
           fares.push({ fare_index, option });
         }

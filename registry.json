@@ -76,7 +76,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Outbound award results guide callers to get_fare_options and prepare_itinerary. Covered by local cash and award fixtures. The updated page guidance awaits independent QA."
+      "notes": "Live-tested outbound results: the award matrix guides callers to get_fare_options and prepare_itinerary, while cash results retain the fare-selection tools. Awaiting independent QA."
     },
     {
       "domain": "aa.com",

@@ -255,7 +255,11 @@ test("aa get_page_context guides outbound award results to an option preview", a
   assert.ok(out.available_tools.includes("prepare_itinerary"));
   assert.match(out.next_steps, /get_fare_options.*prepare_itinerary.*option_id/);
   assert.ok(!out.available_tools.includes("list_flight_results"));
-  const cash = await run("get_page_context", results().replace("<body>", `<body><div hidden>${award}</div>`));
+  const milesToggle = '<button id="btn-miles" aria-pressed="true">Miles</button>';
+  const matrix = await run("get_page_context", results().replace("<body>", `<body>${milesToggle}`));
+  assert.deepEqual(matrix.out.available_tools, out.available_tools);
+  assert.equal(matrix.out.next_steps, out.next_steps);
+  const cash = await run("get_page_context", results().replace("<body>", `<body><div hidden>${award}${milesToggle}</div>`));
   assert.ok(cash.out.available_tools.includes("list_flight_results"));
   assert.match(cash.out.next_steps, /list_flight_results/);
 });

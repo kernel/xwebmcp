@@ -55,10 +55,10 @@
     const until = Date.now() + wait * 1000;
     // American's step apps render after the document loads; also wait for the step's own content.
     const keyContent = { results_departing: "app-slice-details", results_returning: "app-slice-details", trip_summary: "#continue-btn, #continue-as-guest-btn", passengers: "app-passenger-page app-trip-total", trip_extras: "app-cost-summary", seats: "app-seat-map", review_and_pay: "app-cost-summary-tall" };
-    const hasAwardRows = () => [...document.querySelectorAll(".flight-row")].some(e => visible(e) && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true));
+    const hasVisible = (selector) => [...document.querySelectorAll(selector)].some(e => visible(e) && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true));
     const contentMissing = () => {
       const pageType = typeOf(), sel = keyContent[pageType];
-      return !!sel && !document.querySelector(sel) && !(pageType === "results_departing" && hasAwardRows());
+      return !!sel && !document.querySelector(sel) && !(pageType === "results_departing" && hasVisible(".flight-row"));
     };
     const pendingNow = () => ((p) => !!p && p.from === location.href && Date.now() - p.at < 30000)(globalThis.__xwebmcpAaPendingNavigation);
     // Never wait on a document that is about to be replaced: a page tool cannot outlive it.
@@ -84,7 +84,7 @@
     const amounts = (re) => { const m = re.exec(pageText); return m ? Number(m[1].replace(/,/g, "")) : null; };
     const total = amounts(/Total amount due[^$]{0,40}\$([\d,]+\.\d{2})/) ?? amounts(/Your trip total\s*\$([\d,]+\.\d{2})/) ?? amounts(/Total \$([\d,]+\.\d{2}) \(all passengers\)/);
     const pageType = typeOf();
-    const award = pageType === "results_departing" && hasAwardRows();
+    const award = pageType === "results_departing" && hasVisible('.flight-row, #btn-miles[aria-pressed="true"]');
     const toolsByPage = {
       home: ["search_flights", "login"],
       results_departing: award ? ["get_fare_options", "prepare_itinerary", "search_flights"] : ["list_flight_results", "select_fare", "select_fare_option", "search_flights"],
