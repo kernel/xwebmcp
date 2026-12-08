@@ -246,3 +246,20 @@ test("aa get_page_context: legend text mentioning an unavailable seat is not a s
   assert.equal(pend.navigation_pending, true);
   assert.ok(Date.now() - t0 < 1000);
 });
+
+test("aa get_page_context guides outbound award results to an option preview", async () => {
+  const award = '<div class="flight-row"><button class="btn-flight"><span class="per-pax-amount">10.5K</span></button></div>';
+  const { out } = await run("get_page_context", `<html><body>${award}</body></html>`);
+  assert.equal(out.page_type, "results_departing");
+  assert.ok(out.available_tools.includes("get_fare_options"));
+  assert.ok(out.available_tools.includes("prepare_itinerary"));
+  assert.match(out.next_steps, /get_fare_options.*prepare_itinerary.*option_id/);
+  assert.ok(!out.available_tools.includes("list_flight_results"));
+  const milesToggle = '<button id="btn-miles" aria-pressed="true">Miles</button>';
+  const matrix = await run("get_page_context", results().replace("<body>", `<body>${milesToggle}`));
+  assert.deepEqual(matrix.out.available_tools, out.available_tools);
+  assert.equal(matrix.out.next_steps, out.next_steps);
+  const cash = await run("get_page_context", results().replace("<body>", `<body><div hidden>${award}${milesToggle}</div>`));
+  assert.ok(cash.out.available_tools.includes("list_flight_results"));
+  assert.match(cash.out.next_steps, /list_flight_results/);
+});

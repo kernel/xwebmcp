@@ -38,6 +38,34 @@
     },
     {
       "domain": "aa.com",
+      "tool": "get_fare_options",
+      "file": "domains/aa.com/get_fare_options.js",
+      "kind": "page",
+      "namespace": "aa.com",
+      "url_patterns": [
+        "https://aa.com/*",
+        "https://*.aa.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Current-page cash or award cabin fares and the loaded nearby-date calendar on outbound choose-flights; offset pagination of rendered rows, no requests, clicks or selection. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
+    },
+    {
+      "domain": "aa.com",
+      "tool": "get_flight_status",
+      "file": "domains/aa.com/get_flight_status.js",
+      "kind": "page",
+      "namespace": "aa.com",
+      "url_patterns": [
+        "https://aa.com/*",
+        "https://*.aa.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Public snake_case flight status; one same-origin request. Back to draft after review fixes (allow terminal/gate/baggage labels up to 30 chars including /, reject non-numeric flightNumber coercion, fall back to longMessage when shortMessage is blank, skip fetch on pre-aborted signal and remove abort listener). Needs fresh independent QA."
+    },
+    {
+      "domain": "aa.com",
       "tool": "get_page_context",
       "file": "domains/aa.com/get_page_context.js",
       "kind": "page",
@@ -46,12 +74,9 @@
         "https://aa.com/*",
         "https://*.aa.com/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-05",
-      "notes": "Independent live QA by american-qa (herdr, 2026-10-05; final source fingerprint dc124178; signed-in AAdvantage member; CVG-DFW round trip and DFW-LAX one-way, 1 adult, Main; user-authorized KTN issuing country set per trip only; every reversible change restored; nothing purchased, Pay now/Hold never pressed). PASS: page types for home through review_and_pay, signed-in state, navigation_pending right after scheduled navigations (returns immediately rather than waiting on a dying document), no false site_error on seat pages. Unverified: session_timeout extend path in QA (observed by author).",
-      "provenance": {
-        "qa_agent": "herdr:american-qa:01a10c3b-a1b0-7010-9d86-eeac85b08610"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Live-tested outbound results: the award matrix guides callers to get_fare_options and prepare_itinerary, while cash results retain the fare-selection tools. Awaiting independent QA."
     },
     {
       "domain": "aa.com",
@@ -157,6 +182,20 @@
     },
     {
       "domain": "aa.com",
+      "tool": "prepare_itinerary",
+      "file": "domains/aa.com/prepare_itinerary.js",
+      "kind": "page",
+      "namespace": "aa.com",
+      "url_patterns": [
+        "https://aa.com/*",
+        "https://*.aa.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Read-only exact-option preview; no booking, hold or executable confirmation. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
+    },
+    {
+      "domain": "aa.com",
       "tool": "search_flights",
       "file": "domains/aa.com/search_flights.js",
       "kind": "cdp",
@@ -165,12 +204,9 @@
         "https://aa.com/*",
         "https://*.aa.com/*"
       ],
-      "status": "verified",
-      "last_verified": "2026-10-05",
-      "notes": "Changed 2026-10-05: dismisses American's 'Get your miles back' expired-miles dialog ('Remind me later') that intercepted the trip-type click for signed-in members. Independent live QA by american-qa (fingerprint dc124178): DFW-LAX and CVG-DFW returned ok with 40 rows, including a call started from a Review and pay page. First-page outbound options, per-person from-fares; legacy camelCase contract. Needs a foreground tab (trusted input); one unexplained run ended on the home page and a repeat worked.",
-      "provenance": {
-        "qa_agent": "herdr:american-qa:01a10c3b-a1b0-7010-9d86-eeac85b08610"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Cash or opt-in award miles plus taxes for 1-9 adults; up to 100 first-page outbound rows, no fare selection, session-query-free results URL. CDP because it submits the homepage search form and returns rows parsed from the choose-flights page it lands on. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
     },
     {
       "domain": "aa.com",
