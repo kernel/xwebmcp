@@ -73,7 +73,7 @@
                   "departure_time": {"type":"string","pattern":"^(0[1-9]|1[0-2]):[0-5][0-9] [AP]M$"},
                   "arrival_time": {"type":"string","pattern":"^(0[1-9]|1[0-2]):[0-5][0-9] [AP]M$"},
                   "arrival_day_offset": {"type":"integer","minimum":-1,"maximum":3},
-                  "duration_minutes": {"type":"integer","minimum":1,"maximum":10000},
+                  "duration_minutes": {"type":["integer","null"],"minimum":1,"maximum":10000,"description":"Null when American does not display a duration."},
                   "stops": {"type":"integer","minimum":0,"maximum":5},
                   "fare_label": {"type":"string","minLength":1,"maxLength":80},
                   "trip_type": {"type":"string","enum":["one_way","round_trip"]},
@@ -211,23 +211,25 @@
           .filter(({ raw }) => raw);
         if (!buttons.length) continue;
         if (buttons.length > 6) throw Error("Unexpected number of fare tiers");
-        const origin = displayed(row, ".origin .city-code"), destination = displayed(row, ".destination .city-code");
+        const matrix = !award && [...row.querySelectorAll(".matrix-flight-card")].some(aaVisible);
+        const origin = displayed(row, matrix ? ".departure-airport-code .airport-code" : ".origin .city-code");
+        const destination = displayed(row, matrix ? ".arrival-airport-code .airport-code" : ".destination .city-code");
         const flight_numbers = [...row.querySelectorAll(".flight-number")].filter(aaVisible).map(aaText);
         const time = (selector) => {
           const raw = displayed(row, selector), m = raw.match(/\b(\d{1,2}):([0-5]\d)\s*([AP]M)\b/);
-          if (!m || +m[1] < 1 || +m[1] > 12) throw Error("Missing flight time");
+          if (!m || +m[1] < 1 || +m[1] > 12) throw Error(`Row ${row_index + 1}: missing time`);
           const offset = Number(raw.match(/[+-]\d+/)?.[0] ?? 0);
           if (!Number.isInteger(offset) || offset < -1 || offset > 3) throw Error("Invalid day offset");
           return { value: `${m[1].padStart(2, "0")}:${m[2]} ${m[3]}`, offset };
         };
-        const departure = time(award ? ".origin .flt-times" : ".origin .time");
-        const arrival = time(award ? ".destination .flt-times" : ".destination .time");
+        const departure = time(matrix ? ".departure-time" : award ? ".origin .flt-times" : ".origin .time");
+        const arrival = time(matrix ? ".arrival-time" : award ? ".destination .flt-times" : ".destination .time");
         const duration = displayed(row, ".duration"), hours = duration.match(/(\d+)h/), minutes = duration.match(/(\d+)m/);
-        const duration_minutes = Number(hours?.[1] ?? 0) * 60 + Number(minutes?.[1] ?? 0);
-        const stopsText = displayed(row, ".stops"), stops = /Nonstop/i.test(stopsText) ? 0 : Number(stopsText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
+        const duration_minutes = matrix && !duration ? null : Number(hours?.[1] ?? 0) * 60 + Number(minutes?.[1] ?? 0);
+        const stopsText = displayed(row, matrix ? ".duration-stops .bullet" : ".stops"), stops = /Nonstop/i.test(stopsText) ? 0 : Number(stopsText.match(/(\d+)\s+stops?/i)?.[1] ?? NaN);
         const modes = [...row.querySelectorAll(".transportation-type")].filter(aaVisible).map(e => e.querySelector(".plane") ? "flight" : e.querySelector(".bus") ? "bus" : e.querySelector(".train") ? "train" : "unknown");
         const transport_types = award && !modes.length ? flight_numbers.map(() => "unknown") : modes;
-        if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || duration_minutes < 1 || duration_minutes > 10000) throw Error("Incomplete flight row");
+        if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !flight_numbers.length || flight_numbers.length > 6 || flight_numbers.some(n => !/^[A-Z0-9]{2} [0-9]{1,4}[A-Z]?$/.test(n)) || transport_types.length !== flight_numbers.length || !Number.isInteger(stops) || stops < 0 || stops > 5 || (duration_minutes !== null && (duration_minutes < 1 || duration_minutes > 10000))) throw Error(`Row ${row_index + 1}: incomplete flight data`);
         const fares = [];
         for (const { fare_index, button, raw } of buttons) {
           const fare_label = aaText(button.querySelector(award ? ".hidden-product-type" : ".hidden-product-group"));

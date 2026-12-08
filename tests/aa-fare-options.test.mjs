@@ -812,3 +812,32 @@ for (const award of [false, true]) test(`search, list and preview agree on the s
   assert.equal(flight.price.fareLabel ?? flight.price.fare_label, option.fare_label);
   assert.equal(flight.price.tax_amount ?? null, option.tax_amount);
 });
+
+test("cash matrix card without a displayed duration agrees across search, listing and preview", async () => {
+  const search = searchHarness(false);
+  const doc = new Document(`<div id="weeklyCarousel"><button class="selected-slide" id="carousel-${search.input.departDate}"></button></div>
+    <span class="result-count">1 result</span><div class="slice-details"><div class="matrix-flight-card">
+      <div class="departure-time"><span class="time">7:30 AM</span></div><div class="arrival-time"><span class="time">9:04 AM</span></div>
+      <div class="departure-airport-code"><span class="airport-code">DFW</span></div>
+      <div class="duration-stops"><span class="bullet"><span class="nonstop">Nonstop</span></span></div>
+      <div class="arrival-airport-code"><span class="airport-code">LAX</span></div>
+      <span class="transportation-type"><i class="plane"></i></span><span class="flight-number">AA 1508</span></div>
+      <button class="btn-flight"><span class="hidden-product-group">Main</span><span class="per-pax-amount">$119</span>
+        <span class="a11y-drawer-button-text">The lowest fare in the Main fare list starts at $119 One way, per person.</span></button></div>`);
+  search.resultsDocument.querySelectorAll = doc.querySelectorAll.bind(doc);
+  search.input.destination = "LAX";
+  const result = await search.def.execute(search.input);
+  assert.equal(result.status, "ok", result.message);
+  assert.ok(conforms(search.def.tool.outputSchema, result));
+  const [flight] = result.flights;
+  assert.deepEqual([flight.departureAirport, flight.arrivalAirport, flight.departureTime, flight.arrivalTime,
+    flight.stops, flight.durationMinutes, flight.flightNumbers[0], flight.price.amount], ["DFW", "LAX", "07:30 AM", "09:04 AM", 0, null, "AA 1508", 119]);
+  const p = page(); p.globals.document = doc;
+  const listed = await p.run("get_fare_options", {});
+  assert.equal(listed.status, "ok");
+  const [option] = listed.options;
+  assert.deepEqual([option.amount, option.fare_label, option.stops, option.duration_minutes], [119, "Main", 0, null]);
+  const preview = await p.run("prepare_itinerary", { option_id: option.option_id });
+  assert.equal(preview.status, "prepared");
+  assert.deepEqual(preview.option, option);
+});
