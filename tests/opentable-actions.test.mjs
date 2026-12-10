@@ -254,7 +254,20 @@ test("network failures, challenges and aborts are explicit, with no automatic re
   for (const name of names) {
     const valid = name.includes("account") || name.includes("saved") ? account : query;
     await failure(name, valid, "rate_limited", { status: 429 }, 1);
-    await failure(name, valid, "challenge", { status: 403 }, 1);
+    const refused = await failure(name, valid, "challenge", { status: 403 }, 1);
+    if (name === "get_availability" || name === "prepare_reservation") {
+      const widgetLink = /open (\S+) and read its booking widget without selecting a time\./;
+      assert.equal(refused.result.error_message.match(widgetLink)?.[1], origin + "/restaurant/profile/555?dateTime=2099-10-10T19%3A00%3A00&covers=2", name + " profile refusal");
+      const maxInput = { restaurant_id: 2147483647, date: "2099-12-31", time: "21:45", party_size: 20 };
+      const gqlRefused = await failure(name, maxInput, "challenge", {
+        respond: path => {
+          if (path.startsWith("/restaurant/profile/")) return { status: 200, ok: true, text: async () => html({ restaurantProfile: { restaurant: { restaurantId: 2147483647, name: "Fabricated Bistro" }, availabilityToken: "PRIVATE-TOKEN" } }) };
+          if (path.startsWith("/static/")) return { status: 200, ok: true, text: async () => documentQuery("RestaurantsAvailability") };
+          return { status: 403, ok: false, text: async () => "<title>Access Denied</title>" };
+        }
+      }, 3);
+      assert.equal(gqlRefused.result.error_message.match(widgetLink)?.[1], origin + "/restaurant/profile/2147483647?dateTime=2099-12-31T21%3A45%3A00&covers=20", name + " availability query refusal");
+    }
     await failure(name, valid, "site_error", { respond: () => { throw new Error("https://secret.example/PRIVATE"); } }, 1);
     const signal = { aborted: false };
     await failure(name, valid, "canceled", { signal, respond: () => { signal.aborted = true; throw new Error("Abort"); } }, 1);

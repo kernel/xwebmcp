@@ -85,16 +85,31 @@
   },
   execute: async (input) => {
     const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
-    if (!input || typeof input !== "object" || Array.isArray(input)) return fail("invalid_input", "Input must be an object. Nothing was requested.");
-    const unknown = Object.keys(input).find(key => !["owner", "repo", "readme_max_chars"].includes(key));
-    if (unknown) return fail("invalid_input", "Unknown input field " + unknown + ". Nothing was requested.");
+    const allowedKeys = ["owner", "repo", "readme_max_chars"];
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return fail("invalid_input", "Input must be an object. Nothing was requested.");
+    }
+
+    const unknown = Object.keys(input).find(key => !allowedKeys.includes(key));
+    if (unknown) {
+      return fail("invalid_input", "Unknown input field " + unknown + ". Nothing was requested.");
+    }
+
     const owner = input.owner;
     const repo = input.repo;
     const readmeMax = input.readme_max_chars === undefined ? 2000 : input.readme_max_chars;
-    if (typeof owner !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) return fail("invalid_input", "owner must be a GitHub user or organization login. Nothing was requested.");
-    if (typeof repo !== "string" || !/^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/.test(repo)) return fail("invalid_input", "repo must be a GitHub repository name. Nothing was requested.");
-    if (!Number.isInteger(readmeMax) || readmeMax < 0 || readmeMax > 20000) return fail("invalid_input", "readme_max_chars must be an integer from 0 to 20000. Nothing was requested.");
-    if (location.origin !== "https://github.com") return fail("wrong_page", "This tool works only on https://github.com pages; open github.com in this tab first. Nothing was requested.");
+    if (typeof owner !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) {
+      return fail("invalid_input", "owner must be a GitHub user or organization login. Nothing was requested.");
+    }
+    if (typeof repo !== "string" || !/^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/.test(repo)) {
+      return fail("invalid_input", "repo must be a GitHub repository name. Nothing was requested.");
+    }
+    if (!Number.isInteger(readmeMax) || readmeMax < 0 || readmeMax > 20000) {
+      return fail("invalid_input", "readme_max_chars must be an integer from 0 to 20000. Nothing was requested.");
+    }
+    if (location.origin !== "https://github.com") {
+      return fail("wrong_page", "This tool works only on https://github.com pages; open github.com in this tab first. Nothing was requested.");
+    }
 
     const SKIP = new Set(["script", "style", "svg", "img"]);
     const PARAGRAPH = new Set(["p", "ul", "ol", "pre", "blockquote", "table", "h1", "h2", "h3", "h4", "h5", "h6", "hr"]);
@@ -102,76 +117,214 @@
     const text = node => {
       if (node.nodeType === 3) return node.data;
       if (node.nodeType !== 1 || SKIP.has(node.localName)) return "";
+
       const inner = Array.from(node.childNodes, child => text(child)).join("");
       if (node.localName === "td" || node.localName === "th") return inner + " ";
-      if (node.localName === "input" && node.getAttribute("type") === "checkbox") return node.hasAttribute("checked") ? "[x] " : "[ ] ";
+      if (node.localName === "input" && node.getAttribute("type") === "checkbox") {
+        return node.hasAttribute("checked") ? "[x] " : "[ ] ";
+      }
       if (node.localName === "br") return "\n";
       if (PARAGRAPH.has(node.localName)) return "\n\n" + inner + "\n\n";
       return LINE.has(node.localName) ? inner + "\n" : inner;
     };
-    const rendered = html => text(new DOMParser().parseFromString(html, "text/html").body)
-      .replace(/[ \t\u00a0]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-    const utc = value => { const time = new Date(value); return Number.isNaN(time.getTime()) ? null : time.toISOString(); };
+    const rendered = html => {
+      return text(new DOMParser().parseFromString(html, "text/html").body)
+        .replace(/[ \t\u00a0]+/g, " ")
+        .replace(/ ?\n ?/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    };
+    const utc = value => {
+      const time = new Date(value);
+      return Number.isNaN(time.getTime()) ? null : time.toISOString();
+    };
     const count = value => Number.isInteger(value) && value >= 0 ? value : null;
     const changed = () => Object.assign(new Error("unexpected repository page shape"), { siteChanged: true });
+    const fetchPublic = target => fetch(target, { credentials: "omit" });
+    const rateLimitedMessage = "GitHub rate-limited this browser (HTTP 429). Wait a minute or more before retrying; nothing was changed.";
+    const blockedMessage = "GitHub refused the request (HTTP 403). Nothing was changed.";
+    const slugPattern = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
-    try {
-      // Without cookies: signed in, GitHub serves a newer repository page without the data this tool reads.
-      const response = await fetch("/" + owner + "/" + repo, { credentials: "omit" });
+    const classifyRepositoryResponse = response => {
       const path = new URL(response.url).pathname;
-      if (response.status === 429) return fail("throttled", "GitHub rate-limited this browser (HTTP 429). Wait a minute or more before retrying; nothing was changed.");
-      if (response.status === 403) return fail("blocked", "GitHub refused the request (HTTP 403). Nothing was changed.");
-      if (/^\/login(\/|$)/.test(path)) return fail("login_required", "GitHub asked for sign-in before showing this repository.");
-      if (response.status === 404) return fail("not_found", "GitHub has no repository " + owner + "/" + repo + " visible to this browser.");
-      if (!response.ok) return fail("unknown", "GitHub answered HTTP " + response.status + ".");
-      if (path.split("/").filter(Boolean).length !== 2) return fail("not_found", owner + "/" + repo + " is not a repository page (GitHub redirected to a different kind of page).");
-      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-      const meta = name => { const element = doc.querySelector('meta[name="' + name + '"]'); return element ? element.getAttribute("content") : null; };
-      const pattern = meta("route-pattern");
-      if (pattern === null) throw changed();
-      if (pattern !== "/:user_id/:repository") return fail("not_found", owner + "/" + repo + " is not a repository page (GitHub redirected to a different kind of page).");
-      const requested = owner + "/" + repo;
-      const script = doc.querySelector('script[data-target="react-app.embeddedData"]');
-      if (!script && /This repository is empty/.test(doc.body.textContent)) {
-        const name = meta("octolytics-dimension-repository_nwo");
-        const isPublic = meta("octolytics-dimension-repository_public");
-        if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(name || "") || (isPublic !== "true" && isPublic !== "false")) throw changed();
-        return { status: "empty_repository", full_name: name, url: "https://github.com/" + name, redirected_from: name.toLowerCase() === requested.toLowerCase() ? null : requested, visibility: isPublic === "true" ? "public" : "private" };
+      if (response.status === 429) return fail("throttled", rateLimitedMessage);
+      if (response.status === 403) return fail("blocked", blockedMessage);
+      if (/^\/login(\/|$)/.test(path)) {
+        return fail("login_required", "GitHub asked for sign-in before showing this repository.");
       }
-      let payload;
-      try { payload = JSON.parse(script.textContent).payload; } catch { throw changed(); }
+      if (response.status === 404) {
+        return fail(
+          "not_found",
+          "GitHub has no repository " + owner + "/" + repo + " visible to this browser."
+        );
+      }
+      if (!response.ok) return fail("unknown", "GitHub answered HTTP " + response.status + ".");
+      if (path.split("/").filter(Boolean).length !== 2) {
+        return fail(
+          "not_found",
+          owner + "/" + repo + " is not a repository page (GitHub redirected to a different kind of page)."
+        );
+      }
+      return null;
+    };
+
+    const metaReader = doc => name => {
+      const element = doc.querySelector('meta[name="' + name + '"]');
+      return element ? element.getAttribute("content") : null;
+    };
+
+    const getEmbeddedPayload = doc => {
+      const script = doc.querySelector('script[data-target="react-app.embeddedData"]');
+      if (!script || typeof script.textContent !== "string" || !script.textContent) {
+        return null;
+      }
+
+      let embedded;
+      try {
+        embedded = JSON.parse(script.textContent);
+      } catch {
+        throw changed();
+      }
+
+      const payload = embedded && embedded.payload;
       if (!payload || typeof payload !== "object") throw changed();
+      return payload;
+    };
+
+    const readEmptyRepository = (doc, meta, requested) => {
+      if (!/This repository is empty/.test(doc.body.textContent)) return null;
+
+      const name = meta("octolytics-dimension-repository_nwo");
+      const isPublic = meta("octolytics-dimension-repository_public");
+      const validVisibility = isPublic === "true" || isPublic === "false";
+      if (!slugPattern.test(name || "") || !validVisibility) throw changed();
+
+      return {
+        status: "empty_repository",
+        full_name: name,
+        url: "https://github.com/" + name,
+        redirected_from: name.toLowerCase() === requested.toLowerCase() ? null : requested,
+        visibility: isPublic === "true" ? "public" : "private"
+      };
+    };
+
+    const getRepositoryParts = payload => {
       const about = payload.sidebarAbout;
       const layout = payload.codeViewLayoutRoute && payload.codeViewLayoutRoute.repo;
       const route = payload.codeViewRepoRoute || {};
-      if (!about || !layout || !about.repo || typeof about.ownerLogin !== "string" || typeof about.repoName !== "string" || typeof about.repo.visibilityLabel !== "string" || !Number.isInteger(about.stargazerCount) || !Number.isInteger(about.forksCount) || !Number.isInteger(about.watcherCount)) throw changed();
+      const validAbout = about
+        && layout
+        && about.repo
+        && typeof about.ownerLogin === "string"
+        && typeof about.repoName === "string"
+        && typeof about.repo.visibilityLabel === "string"
+        && Number.isInteger(about.stargazerCount)
+        && Number.isInteger(about.forksCount)
+        && Number.isInteger(about.watcherCount);
+      if (!validAbout) throw changed();
+      return { about, layout, route };
+    };
 
+    const readReadme = route => {
+      if (readmeMax <= 0 || !route.overview || !Array.isArray(route.overview.overviewFiles)) {
+        return null;
+      }
+
+      const file = route.overview.overviewFiles.find(entry => {
+        return entry
+          && entry.preferredFileType === "readme"
+          && entry.loaded === true
+          && typeof entry.richText === "string";
+      });
+      if (!file) return null;
+
+      const full = rendered(file.richText);
+      const end = /[\ud800-\udbff]/.test(full[readmeMax - 1] || "")
+        ? readmeMax - 1
+        : readmeMax;
+      return {
+        file_name: String(file.displayName || file.path || "README"),
+        text: full.slice(0, end),
+        truncated: full.length > readmeMax
+      };
+    };
+
+    const mapTopics = topics => {
+      return Array.isArray(topics)
+        ? topics.map(topic => topic && topic.name).filter(name => typeof name === "string")
+        : [];
+    };
+
+    const mapLicense = repoInfo => {
+      if (!repoInfo.license || typeof repoInfo.license.name !== "string") return null;
+      return {
+        spdx_id: typeof repoInfo.license.spdxId === "string" ? repoInfo.license.spdxId : null,
+        name: repoInfo.license.name
+      };
+    };
+
+    const mapRootEntries = items => {
+      return items
+        .slice(0, 100)
+        .filter(item => item && typeof item.name === "string")
+        .map(item => ({
+          name: item.name,
+          type: typeof item.contentType === "string" ? item.contentType : "unknown"
+        }));
+    };
+
+    try {
+      // Without cookies: signed in, GitHub serves a newer repository page without the data this tool reads.
+      const response = await fetchPublic("/" + owner + "/" + repo);
+      const responseError = classifyRepositoryResponse(response);
+      if (responseError) return responseError;
+
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const meta = metaReader(doc);
+      const pattern = meta("route-pattern");
+      if (pattern === null) throw changed();
+      if (pattern !== "/:user_id/:repository") {
+        return fail(
+          "not_found",
+          owner + "/" + repo + " is not a repository page (GitHub redirected to a different kind of page)."
+        );
+      }
+
+      const requested = owner + "/" + repo;
+      const payload = getEmbeddedPayload(doc);
+      if (!payload) {
+        const emptyRepository = readEmptyRepository(doc, meta, requested);
+        if (emptyRepository) return emptyRepository;
+        throw changed();
+      }
+
+      const { about, layout, route } = getRepositoryParts(payload);
       const fullName = about.ownerLogin + "/" + about.repoName;
       const items = route.tree && Array.isArray(route.tree.items) ? route.tree.items : [];
       const releases = about.sections && about.sections.releases;
-      const commitCount = typeof (route.overview && route.overview.commitCount) === "string" ? Number(route.overview.commitCount.replace(/,/g, "")) : NaN;
-      const file = readmeMax > 0 && route.overview && Array.isArray(route.overview.overviewFiles)
-        ? route.overview.overviewFiles.find(f => f && f.preferredFileType === "readme" && f.loaded === true && typeof f.richText === "string")
-        : null;
-      let readme = null;
-      if (file) {
-        const full = rendered(file.richText);
-        readme = { file_name: String(file.displayName || file.path || "README"), text: full.slice(0, /[\ud800-\udbff]/.test(full[readmeMax - 1] || "") ? readmeMax - 1 : readmeMax), truncated: full.length > readmeMax };
-      }
+      const commitCountText = route.overview && route.overview.commitCount;
+      const commitCount = typeof commitCountText === "string"
+        ? Number(commitCountText.replace(/,/g, ""))
+        : NaN;
+
       return {
         status: "ok",
         full_name: fullName,
         url: "https://github.com/" + fullName,
         redirected_from: fullName.toLowerCase() === requested.toLowerCase() ? null : requested,
         description: typeof about.description === "string" && about.description ? about.description : null,
-        website: typeof about.website === "string" && /^https?:\/\//i.test(about.website) ? about.website : null,
-        topics: Array.isArray(about.topics) ? about.topics.map(t => t && t.name).filter(name => typeof name === "string") : [],
+        website: typeof about.website === "string" && /^https?:\/\//i.test(about.website)
+          ? about.website
+          : null,
+        topics: mapTopics(about.topics),
         stars: about.stargazerCount,
         forks: about.forksCount,
         watchers: about.watcherCount,
-        license: about.repo.license && typeof about.repo.license.name === "string" ? { spdx_id: typeof about.repo.license.spdxId === "string" ? about.repo.license.spdxId : null, name: about.repo.license.name } : null,
+        license: mapLicense(about.repo),
         default_branch: typeof layout.defaultBranch === "string" ? layout.defaultBranch : null,
-        latest_commit_sha: route.refInfo && typeof route.refInfo.currentOid === "string" ? route.refInfo.currentOid : null,
+        latest_commit_sha: route.refInfo && typeof route.refInfo.currentOid === "string"
+          ? route.refInfo.currentOid
+          : null,
         commit_count: Number.isInteger(commitCount) ? commitCount : null,
         release_count: releases ? count(releases.releaseCount) : null,
         tag_count: releases ? count(releases.tagCount) : null,
@@ -181,12 +334,16 @@
         is_mirror: about.repo.isMirror === true,
         is_template: about.repo.isTemplate === true,
         created_at: utc(layout.createdAt),
-        root_entries: items.slice(0, 100).filter(item => item && typeof item.name === "string").map(item => ({ name: item.name, type: typeof item.contentType === "string" ? item.contentType : "unknown" })),
-        root_entries_total: route.tree && Number.isInteger(route.tree.totalCount) ? route.tree.totalCount : items.length,
-        readme
+        root_entries: mapRootEntries(items),
+        root_entries_total: route.tree && Number.isInteger(route.tree.totalCount)
+          ? route.tree.totalCount
+          : items.length,
+        readme: readReadme(route)
       };
     } catch (error) {
-      if (error && error.siteChanged) return fail("site_changed", "GitHub's repository page no longer has the expected data; the tool needs updating. Nothing was changed.");
+      if (error && error.siteChanged) {
+        return fail("site_changed", "GitHub's repository page no longer has the expected data; the tool needs updating. Nothing was changed.");
+      }
       return fail("unknown", "The repository request failed: " + (error && error.message ? error.message : String(error)));
     }
   }

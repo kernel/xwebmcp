@@ -38,6 +38,34 @@
     },
     {
       "domain": "aa.com",
+      "tool": "get_fare_options",
+      "file": "domains/aa.com/get_fare_options.js",
+      "kind": "page",
+      "namespace": "aa.com",
+      "url_patterns": [
+        "https://aa.com/*",
+        "https://*.aa.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Current-page cash or award cabin fares and the loaded nearby-date calendar on outbound choose-flights; offset pagination of rendered rows, no requests, clicks or selection. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
+    },
+    {
+      "domain": "aa.com",
+      "tool": "get_flight_status",
+      "file": "domains/aa.com/get_flight_status.js",
+      "kind": "page",
+      "namespace": "aa.com",
+      "url_patterns": [
+        "https://aa.com/*",
+        "https://*.aa.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Public snake_case flight status; one same-origin request. Back to draft after review fixes (allow terminal/gate/baggage labels up to 30 chars including /, reject non-numeric flightNumber coercion, fall back to longMessage when shortMessage is blank, skip fetch on pre-aborted signal and remove abort listener). Needs fresh independent QA."
+    },
+    {
+      "domain": "aa.com",
       "tool": "get_page_context",
       "file": "domains/aa.com/get_page_context.js",
       "kind": "page",
@@ -46,12 +74,9 @@
         "https://aa.com/*",
         "https://*.aa.com/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-05",
-      "notes": "Independent live QA by american-qa (herdr, 2026-10-05; final source fingerprint dc124178; signed-in AAdvantage member; CVG-DFW round trip and DFW-LAX one-way, 1 adult, Main; user-authorized KTN issuing country set per trip only; every reversible change restored; nothing purchased, Pay now/Hold never pressed). PASS: page types for home through review_and_pay, signed-in state, navigation_pending right after scheduled navigations (returns immediately rather than waiting on a dying document), no false site_error on seat pages. Unverified: session_timeout extend path in QA (observed by author).",
-      "provenance": {
-        "qa_agent": "herdr:american-qa:01a10c3b-a1b0-7010-9d86-eeac85b08610"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Live-tested outbound results: the award matrix guides callers to get_fare_options and prepare_itinerary, while cash results retain the fare-selection tools. Awaiting independent QA."
     },
     {
       "domain": "aa.com",
@@ -157,6 +182,20 @@
     },
     {
       "domain": "aa.com",
+      "tool": "prepare_itinerary",
+      "file": "domains/aa.com/prepare_itinerary.js",
+      "kind": "page",
+      "namespace": "aa.com",
+      "url_patterns": [
+        "https://aa.com/*",
+        "https://*.aa.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Read-only exact-option preview; no booking, hold or executable confirmation. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
+    },
+    {
+      "domain": "aa.com",
       "tool": "search_flights",
       "file": "domains/aa.com/search_flights.js",
       "kind": "cdp",
@@ -165,12 +204,9 @@
         "https://aa.com/*",
         "https://*.aa.com/*"
       ],
-      "status": "verified",
-      "last_verified": "2026-10-05",
-      "notes": "Changed 2026-10-05: dismisses American's 'Get your miles back' expired-miles dialog ('Remind me later') that intercepted the trip-type click for signed-in members. Independent live QA by american-qa (fingerprint dc124178): DFW-LAX and CVG-DFW returned ok with 40 rows, including a call started from a Review and pay page. First-page outbound options, per-person from-fares; legacy camelCase contract. Needs a foreground tab (trusted input); one unexplained run ended on the home page and a repeat worked.",
-      "provenance": {
-        "qa_agent": "herdr:american-qa:01a10c3b-a1b0-7010-9d86-eeac85b08610"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Cash or opt-in award miles plus taxes for 1-9 adults; up to 100 first-page outbound rows, no fare selection, session-query-free results URL. CDP because it submits the homepage search form and returns rows parsed from the choose-flights page it lands on. Author live-tested on signed-out DFW–LAX cash and award matrix results, including a read-only preview. Awaiting independent QA of the revised reader."
     },
     {
       "domain": "aa.com",
@@ -5048,18 +5084,15 @@
       "domain": "united.com",
       "tool": "continue_checkout",
       "file": "domains/united.com/continue_checkout.js",
-      "kind": "page",
+      "kind": "cdp",
       "namespace": "united.com",
       "url_patterns": [
         "https://united.com/*",
         "https://*.united.com/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (5 rounds, 2026-10-04, final source fingerprint 9a11d338; signed-out rounds 1-3, signed-in MileagePlus rounds 4-5 with user authorization; CVG-ORD Oct 7-8, 1 adult, Standard; every reversible change restored, nothing purchased): PASS: travel_add_ons -> seat_map, seat_map skip (subtotal 0) -> travel_options, travel_options -> payment, final_step on payment (nothing pressed); 1-cent total and seat subtotal mismatches, from_step mismatch, missing confirm, empty traveler fields (missing_required_fields), not_in_checkout and cart_empty. Signed in: traveler_info -> travel_add_ons with the profile-filled traveler, and profile_update_pending refusal while \"Save information to my MileagePlus profile\" is checked (verified live; the box was unchecked so no account record changed). Unverified: the validation_failed branch.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after migrating to kind cdp and adding a brief continue-button wait: the body still runs in the page through js(), avoiding page-runtime \"Cannot return tool results after a cross-origin navigation\" drops from United tag-manager iframes, and waits up to 5 s when the step continue button briefly hides or disables during a seat save. Needs fresh independent QA."
     },
     {
       "domain": "united.com",
@@ -5071,12 +5104,9 @@
         "https://united.com/*",
         "https://*.united.com/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (5 rounds, 2026-10-04, final source fingerprint 9a11d338; signed-out rounds 1-3, signed-in MileagePlus rounds 4-5 with user authorization; CVG-ORD Oct 7-8, 1 adult, Standard; every reversible change restored, nothing purchased): PASS for traveler_info (missing field labels only), travel_add_ons, seat_map (unavailable map, subtotal 0), travel_options, payment, not_in_checkout and cart_empty; cart id redacted; informational notices and cart toasts excluded from validation_messages. Unverified: a rendered seat map with chosen seats. Signed in: traveler_info with a profile-filled saved traveler is ready with no missing fields; Premier status notice filtered.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after multi-traveler fixes: attributes each unnamed Date of birth fieldset to its own traveler (rather than collapsing multiple travelers under Traveler 1) and notes checked \"Save information to my MileagePlus profile\" checkboxes in next_step ahead of continue_checkout. Needs fresh independent QA."
     },
     {
       "domain": "united.com",
@@ -5152,13 +5182,10 @@
       "url_patterns": [
         "https://www.united.com/*/book-flight/seatmap/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (5 rounds, 2026-10-04, final source fingerprint 9a11d338; signed-out rounds 1-3, signed-in MileagePlus rounds 4-5 with user authorization; CVG-ORD Oct 7-8, 1 adult, Standard; every reversible change restored, nothing purchased): PASS signed in on both flights (737-800 119 seats, 737-900 59): seat types, positions, prices ($0 Preferred for Premier Silver, $44.99-$49.99 Economy Plus), clean features, filters, travelers by number only; seat_map_unavailable path when signed out (traveler details not saved); malformed filters rejected as input errors. Unverified: multi-traveler carts.",
-      "url_patterns_reason": "Narrowed to United's checkout seat map (www.united.com/*/book-flight/seatmap/*), the only page with seats.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after single-segment nonstop fix: when United renders no \"Showing seat map for...\" flight tabs, synthesizes flight_index 0 from the \"Select seats for ...\" heading instead of returning flights: [] and rejecting flight_index 0. Needs fresh independent QA.",
+      "url_patterns_reason": "Narrowed to United's checkout seat map (www.united.com/*/book-flight/seatmap/*), the only page with seats."
     },
     {
       "domain": "united.com",
@@ -5169,13 +5196,10 @@
       "url_patterns": [
         "https://www.united.com/*/book-flight/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (5 rounds, 2026-10-04, final source fingerprint 9a11d338; signed-out rounds 1-3, signed-in MileagePlus rounds 4-5 with user authorization; CVG-ORD Oct 7-8, 1 adult, Standard; every reversible change restored, nothing purchased): PASS: 6 bundles with prices on travel_add_ons; Premier Access plus insurance question (price, choice, quote_current false during re-quote) on travel_options; no_add_ons_step and cart_empty elsewhere; schema-conformant. Unverified: struck-through sale prices, multi-traveler carts. Unobserved: quote_current null (decline wording without a trip amount; seen once by the author, not by QA).",
-      "url_patterns_reason": "Narrowed to United's booking checkout (www.united.com/*/book-flight/*), where the add-ons and travel options steps live.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after paid-seat insurance quote fix: when paid seat upgrades (e.g. Economy Plus) are in the cart, United quotes Travel Guard on the flight-only subtotal rather than Total due; quote_current now accounts for excluded seat charges (plus tax) while still returning false during active re-quotes. Needs fresh independent QA.",
+      "url_patterns_reason": "Narrowed to United's booking checkout (www.united.com/*/book-flight/*), where the add-ons and travel options steps live."
     },
     {
       "domain": "united.com",
@@ -5187,12 +5211,9 @@
         "https://united.com/*",
         "https://*.united.com/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (2026-10-04, login.js sha 0ed11bed, user-authorized credentials, no account changes): input validation (missing mode, credentials without password, otp with identifier, malformed otp, unknown mode) rejected without submission; full-form credentials sign-in authenticated with no MFA (twice, after a site sign-out); credentials, mismatched identifier and prefilled_password while already signed in refused with no submission; otp without a code step refused; outputs schema-conformant and never contain the password or account number. The remembered-account path (masked number + password; signs in only when the suffix matches) was verified live only by the author, as United showed QA the full form. Unverified: remembered-account mismatch refusal live, wrong-password/lockout (not attempted), MFA/OTP continuation, challenges, prefilled_password success, remember_me true.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after remembered-account fixes: ignores remembered header greetings when a visible \"Sign in\" button is present (matching get_page_context and get_checkout_step), and allows prefilled_password mode to match a masked remembered account suffix (e.g. *****123) like credentials mode does. Needs fresh independent QA."
     },
     {
       "domain": "united.com",
@@ -5247,7 +5268,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Chooses a fare (Basic requires accept_restrictions); reports return results or checkout as the next page. Draft.",
+      "notes": "Chooses a fare (Basic requires accept_restrictions); reports return results or checkout as the next page. Fixed one-way revenue searches (tqp=R&tt=1 without a return date) which were previously misclassified as round trips. Draft.",
       "url_patterns_reason": "Narrowed to United's flight results (www.united.com/*/fsr/*), where fare options open."
     },
     {
@@ -5293,13 +5314,10 @@
       "url_patterns": [
         "https://www.united.com/*/book-flight/seatmap/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (5 rounds, 2026-10-04, final source fingerprint 9a11d338; signed-out rounds 1-3, signed-in MileagePlus rounds 4-5 with user authorization; CVG-ORD Oct 7-8, 1 adult, Standard; every reversible change restored, nothing purchased): PASS: free seat select, paid seat ($44.99) select with seat_subtotal update, stale price (stale_state), occupied seat (seat_unavailable), bad seat/flight index, clear and double-clear, restore to no seats, continue_checkout seat-subtotal guard with a paid seat in the cart. Unverified: multi-traveler carts, continuing with a paid seat kept.",
-      "url_patterns_reason": "Narrowed to United's checkout seat map (www.united.com/*/book-flight/seatmap/*), the only page with seats.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after single-segment nonstop and paid-seat subtotal fixes: allows flight_index 0 when United renders a single-flight seat map with no \"Showing seat map for...\" flight tabs, and waits briefly for United's seat subtotal to update after choosing a paid seat. Needs fresh independent QA.",
+      "url_patterns_reason": "Narrowed to United's checkout seat map (www.united.com/*/book-flight/seatmap/*), the only page with seats."
     },
     {
       "domain": "united.com",
@@ -5327,13 +5345,10 @@
       "url_patterns": [
         "https://www.united.com/*/book-flight/*"
       ],
-      "status": "qa_passed",
-      "last_verified": "2026-10-04",
-      "notes": "Independent live QA by united-qa (5 rounds, 2026-10-04, final source fingerprint 9a11d338; signed-out rounds 1-3, signed-in MileagePlus rounds 4-5 with user authorization; CVG-ORD Oct 7-8, 1 adult, Standard; every reversible change restored, nothing purchased): PASS: accept adds the premium and decline removes it with exact restore; stale total, wrong premium and live re-quote (quote for a different trip total) refused without clicking; idempotent repeats; not_offered on payment, cart_empty on expired carts. Returning the question to unanswered is impossible on the site. Signed-in accept verified the total rose by exactly the premium.",
-      "url_patterns_reason": "Narrowed to United's booking checkout (www.united.com/*/book-flight/*), where the travel options step with the insurance question lives.",
-      "provenance": {
-        "qa_agent": "herdr:united-qa:01a108e4-952e-7619-9803-d130e6e84e8d"
-      }
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after paid-seat insurance quote fix: quoteFresh() now accounts for excluded paid seat upgrades (and their tax) when comparing the decline label trip amount against Total due, so carts with paid seats are not permanently rejected with stale_state. Needs fresh independent QA.",
+      "url_patterns_reason": "Narrowed to United's booking checkout (www.united.com/*/book-flight/*), where the travel options step with the insurance question lives."
     },
     {
       "domain": "youtube.com",

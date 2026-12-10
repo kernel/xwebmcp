@@ -240,14 +240,22 @@ test("search_restaurants defaults the time, omits absent filters, and reports ha
 test("search_restaurants returns no_results for empty or out-of-range pages and never an empty success", async () => {
   const none = await run("search_restaurants", { query: "zzzz nowhere" }, ok(pageHtml(searchState([], { totalRestaurantCount: 0 }))));
   assert.equal(none.output.status, "no_results");
+  assert.match(none.output.message, /in Chicago \/ Illinois\. It searches near the browser's location .*get_restaurant.*name and address/, "names the area the site searched");
+  assert.match(none.output.message, /known .*profile URL.*multiword name.*hyphenated short address/);
   assertConforms("search_restaurants", none.output);
+  const noMetro = await run("search_restaurants", { query: "zzzz nowhere" }, ok(pageHtml(searchState([], { totalRestaurantCount: 0, metro: null }))));
+  assert.equal(noMetro.output.status, "no_results");
+  assert.match(noMetro.output.message, /^OpenTable found no restaurants matching this search\. It searches near the browser's location/, "omits the area phrase when the site reports no metro");
+  assertConforms("search_restaurants", noMetro.output);
   const beyond = await run("search_restaurants", { query: "pizza chicago", page: 100 }, ok(pageHtml(searchState([], { totalRestaurantCount: 0, pageNumber: 100 }))));
   assert.equal(beyond.output.status, "no_results");
   assert.match(beyond.output.message, /page 100/);
   const emptyFirstPage = await run("search_restaurants", { query: "pizza chicago" }, ok(pageHtml(searchState([], { totalRestaurantCount: 5 }))));
   assert.equal(emptyFirstPage.output.status, "no_results", "an empty first page is never an ok result, even when the site reports a count");
-  const unusable = await run("search_restaurants", { query: "pizza" }, ok(pageHtml(searchState([{ name: "No id" }, null]))));
+  assert.match(emptyFirstPage.output.message, /5 matches in Chicago \/ Illinois\. Page 1 has no usable restaurant details/);
+  const unusable = await run("search_restaurants", { query: "pizza" }, ok(pageHtml(searchState([{ name: "No id" }, null], { totalRestaurantCount: 0 }))));
   assert.equal(unusable.output.status, "no_results");
+  assert.match(unusable.output.message, /0 matches in Chicago \/ Illinois\. Page 1 has no usable restaurant details/);
 });
 
 test("search_restaurants rejects malformed input before touching the site", async () => {

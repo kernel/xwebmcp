@@ -836,33 +836,105 @@
       return gfFit(await (async () => {
         const args = input || {};
         const wait = args.wait_for_settled_seconds ?? 0;
-        const valid = Object.keys(args).every(k => k === "wait_for_settled_seconds") && Number.isInteger(wait) && wait >= 0 && wait <= 30;
-        // At least long enough for a list under a missing or contradicting count to settle (see gfSettle).
-      const s = await gfSettle({ settle_by_ms: Date.now() + Math.max(5000, valid ? wait * 1000 : 0) });
-        const status = !valid ? "invalid_input" : s.state === "unsupported" ? "unsupported" : s.settled || s.state === "not_results_page" ? "ok" : "not_ready";
-        const { envelope } = await gfEnvelope(s, {
-          self: "get_page_context", status, flights: false,
-          message: !valid ? "wait_for_settled_seconds must be an integer from 0 to 30; no other input is accepted."
-            : status === "unsupported" ? "Google shows results these tools do not read (" + s.reasons.join(", ") + "): only one-way and round-trip searches between airports, on Google's /travel/flights/search pages, are read. Start an airport-to-airport search with search_flights."
-            : status === "not_ready" ? "Google is still loading (" + s.reasons.join(", ") + "); call again with wait_for_settled_seconds." : "Page described; see available_actions."
-        });
-        // Chosen flights: the booking page's "Departing/Return flight on …" summaries, or the departing flight shown above returning results.
-        const chosen = [...document.querySelectorAll('[aria-label*="Leaves "]')]
-          .filter(e => gfVisible(e) && !e.closest("li"))
-          .map(e => gfLabel(e).replace(/^Flight details\.\s*/i, "").replace(/\s*(Select flight|Change flight)\s*$/i, "").slice(0, 240))
-          .filter((t, i, all) => all.indexOf(t) === i).slice(0, 4);
-        if (!chosen.length) {
-          // Returning results show the chosen departing flight in a container with a "Change departing flight" control.
-          for (const e of document.querySelectorAll('[aria-label*="Change departing flight"], [aria-label*="Change returning flight"]')) {
-            if (!gfVisible(e)) continue;
-            let box = e;
-            for (let i = 0; i < 6 && box && !/\d{1,2}:\d{2}\s*[AP]M/.test(gfText(box)); i++) box = box.parentElement;
-            const t = ((box || e).innerText || gfText(box || e)).replace(/\bChange( departing| returning)? flight\b/gi, "").replace(/\s+/g, " ").trim();
-            // Only a summary with times describes a flight; a route breadcrumb alone does not.
-          if (/\d{1,2}:\d{2}\s*[AP]M/.test(t) && !chosen.includes(t)) chosen.push(t.slice(0, 240));
+        const hasOnlyWaitKey = Object.keys(args).every(key => key === "wait_for_settled_seconds");
+        const validWait = Number.isInteger(wait) && wait >= 0 && wait <= 30;
+        const valid = hasOnlyWaitKey && validWait;
+        const chosenFlights = [];
+        const hasFlightTime = text => /\d{1,2}:\d{2}\s*[AP]M/.test(text);
+        const summarizeChosenLabel = element => {
+          return gfLabel(element)
+            .replace(/^Flight details\.\s*/i, "")
+            .replace(/\s*(Select flight|Change flight)\s*$/i, "")
+            .slice(0, 240);
+        };
+        const addChosenFlight = summary => {
+          if (summary && !chosenFlights.includes(summary)) {
+            chosenFlights.push(summary);
           }
+        };
+        const collectVisibleChosenFlights = () => {
+          for (const element of document.querySelectorAll('[aria-label*="Leaves "]')) {
+            if (!gfVisible(element) || element.closest("li")) {
+              continue;
+            }
+            addChosenFlight(summarizeChosenLabel(element));
+            if (chosenFlights.length >= 4) {
+              break;
+            }
+          }
+        };
+        const findChosenFlightContainer = element => {
+          let box = element;
+          for (let i = 0; i < 6 && box && !hasFlightTime(gfText(box)); i++) {
+            box = box.parentElement;
+          }
+          return box || element;
+        };
+        const summarizeChosenContainer = element => {
+          return ((element || {}).innerText || gfText(element))
+            .replace(/\bChange( departing| returning)? flight\b/gi, "")
+            .replace(/\s+/g, " ")
+            .trim();
+        };
+        const collectFallbackChosenFlights = () => {
+          // Returning results show the chosen departing flight in a container with a
+          // "Change departing flight" or "Change returning flight" control.
+          for (const element of document.querySelectorAll('[aria-label*="Change departing flight"], [aria-label*="Change returning flight"]')) {
+            if (!gfVisible(element)) {
+              continue;
+            }
+            const container = findChosenFlightContainer(element);
+            const summary = summarizeChosenContainer(container).slice(0, 240);
+            // Only a summary with times describes a flight; a route breadcrumb alone does not.
+            if (hasFlightTime(summary)) {
+              addChosenFlight(summary);
+            }
+            if (chosenFlights.length >= 4) {
+              break;
+            }
+          }
+        };
+        const contextStatus = snapshot => {
+          if (!valid) {
+            return "invalid_input";
+          }
+          if (snapshot.state === "unsupported") {
+            return "unsupported";
+          }
+          if (snapshot.settled || snapshot.state === "not_results_page") {
+            return "ok";
+          }
+          return "not_ready";
+        };
+        const contextMessage = (status, snapshot) => {
+          if (status === "invalid_input") {
+            return "wait_for_settled_seconds must be an integer from 0 to 30; no other input is accepted.";
+          }
+          if (status === "unsupported") {
+            return "Google shows results these tools do not read (" + snapshot.reasons.join(", ") + "): only one-way and round-trip searches between airports, on Google's /travel/flights/search pages, are read. Start an airport-to-airport search with search_flights.";
+          }
+          if (status === "not_ready") {
+            return "Google is still loading (" + snapshot.reasons.join(", ") + "); call again with wait_for_settled_seconds.";
+          }
+          return "Page described; see available_actions.";
+        };
+        // At least long enough for a list under a missing or contradicting count to settle (see gfSettle).
+        const settleByMs = Date.now() + Math.max(5000, valid ? wait * 1000 : 0);
+        const s = await gfSettle({ settle_by_ms: settleByMs });
+        const status = contextStatus(s);
+        const { envelope } = await gfEnvelope(s, {
+          self: "get_page_context",
+          status,
+          flights: false,
+          message: contextMessage(status, s)
+        });
+        // Chosen flights: the booking page's "Departing/Return flight on …" summaries,
+        // or the departing flight shown above returning results.
+        collectVisibleChosenFlights();
+        if (!chosenFlights.length) {
+          collectFallbackChosenFlights();
         }
-        return { ...envelope, chosen_flights: chosen };
+        return { ...envelope, chosen_flights: chosenFlights.slice(0, 4) };
       })());
     }
   }];

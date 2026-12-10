@@ -82,17 +82,33 @@
         const required = el.required || el.getAttribute("aria-required") === "true" || /\(required\)/i.test(text(document.querySelector("label[for='" + el.id + "']")));
         if (required && !String(el.value || "").trim()) missing.push("Traveler " + (Number(m[1]) + 1) + ": " + (label || name.split(".").pop()));
       }
-      // Date-of-birth parts carry no traveler name; count them under traveler 1 when unnamed.
-      for (const g of document.querySelectorAll("fieldset, [role='group']")) {
-        if (!visible(g) || !/^Date of birth/i.test(text(g.querySelector("legend")) || "")) continue;
-        if ([...g.querySelectorAll("input, select")].some((e) => !(e.getAttribute("name") || "").includes("travelers[") && !String(e.value || "").trim())) missing.push("Traveler " + ((/Traveler (\d+)/.exec(text(g.closest("[class*='raveler']")) || "") || [])[1] || "1") + ": Date of birth");
-      }
+      // Date-of-birth parts carry no traveler name; match each group to its nearest preceding Traveler heading or group ordinal.
+      const travHeadings = [...document.querySelectorAll("h2, h3, h4")].filter((h) => visible(h) && /^Traveler \d+/i.test(text(h)));
+      const dobGroups = [...document.querySelectorAll("fieldset, [role='group']")].filter((g) => visible(g) && /^Date of birth/i.test(text(g.querySelector("legend")) || ""));
+      dobGroups.forEach((g, idx) => {
+        if (![...g.querySelectorAll("input, select")].some((e) => !(e.getAttribute("name") || "").includes("travelers[") && !String(e.value || "").trim())) return;
+        let travNo = null;
+        if (typeof g.compareDocumentPosition === "function") {
+          for (const h of travHeadings) if (h.compareDocumentPosition(g) & 4) travNo = (/^Traveler (\d+)/i.exec(text(h)) || [])[1];
+        }
+        if (!travNo) {
+          let cur = g.parentElement;
+          while (cur) {
+            const ids = [...new Set([...cur.querySelectorAll("[name*='travelers[']")].map((e) => (/travelers\[(\d+)\]/.exec(e.getAttribute("name") || "") || [])[1]).filter(Boolean))];
+            if (ids.length === 1) { travNo = String(Number(ids[0]) + 1); break; }
+            if (ids.length > 1) break;
+            cur = cur.parentElement;
+          }
+        }
+        missing.push("Traveler " + (travNo || String(idx + 1)) + ": Date of birth");
+      });
     }
+    const saveChecked = step === "traveler_info" && [...document.querySelectorAll("input[type='checkbox']")].some((c) => c.checked && /Save .*to my MileagePlus/i.test(text((c.id && document.querySelector("label[for='" + c.id + "']")) || c.closest("label"))));
     const messages = [...new Set([...document.querySelectorAll("[role='alert'], .atm-c-alert, [class*='errorMessage'], [class*='error-message']")].filter(visible).map((e) => text(e).replace(/^(alert|error|warning|info)(?=[A-Z])/, "")).filter((t) => t && t.length < 300 && !/statement credit|Sign in to your MileagePlus|Special meals are not available|^Item added\b|See full cart|status entitles you/i.test(t)))].slice(0, 10);
     const pm = [...document.querySelectorAll("input[name='paymentMethod']")].find((r) => r.checked);
     const pmLabel = pm ? text((pm.id && document.querySelector("label[for='" + pm.id + "']")) || pm.closest("label")) || pm.value : null;
     const next = {
-      traveler_info: missing.length ? "The traveler details are for the user to enter on the page (they are personal data; tools never type them). When they are complete, call continue_checkout." : "Confirm the total with the user (get_trip_summary), then call continue_checkout to go to the travel add-ons.",
+      traveler_info: missing.length ? "The traveler details are for the user to enter on the page (they are personal data; tools never type them). When they are complete, call continue_checkout." : saveChecked ? "\"Save information to my MileagePlus profile\" is checked; the user must uncheck it (or continue on the page if they want it saved) before continue_checkout can move on." : "Confirm the total with the user (get_trip_summary), then call continue_checkout to go to the travel add-ons.",
       travel_add_ons: "Use list_travel_add_ons to show the bundle offers (none is selected by default); set_travel_add_on adds or removes one with the user's agreement. Then continue_checkout goes to seat selection.",
       seat_map: document.querySelector("[data-seat-map-seat-number]") ? "Use list_seat_map and select_seat to choose seats with the user, or skip seats by calling continue_checkout without choosing; it goes to checkout." : "United says the seat map is unavailable for the shown flight; seats can be skipped with continue_checkout (expected_seat_subtotal 0) or chosen later.",
       travel_options: "Use list_travel_add_ons for the Premier Access offer and the trip insurance question; set_travel_add_on and set_trip_protection change them with the user's agreement. Then continue_checkout to reach payment.",

@@ -45,22 +45,27 @@
       : { status: "not_seat_map", error_message: "No United seat map is shown; use get_checkout_step." };
     const tabs = () => [...document.querySelectorAll("button, a, [role='tab']")].filter((b) => visible(b) && /^Showing seat map for/i.test(text(b)));
     const heading = () => text([...document.querySelectorAll("h2")].find((h) => visible(h) && /^Select seats for /i.test(text(h))));
-    const tab = tabs()[input.flight_index];
-    if (!tab) return { status: "no_such_flight", error_message: "The seat map has " + tabs().length + " flight(s)." };
-    if (tab.getAttribute("aria-selected") !== "true") {
-      const before = heading();
-      tab.click();
-      const end = Date.now() + 8000;
-      while (heading() === before && Date.now() < end) await sleep(250);
-      // The new flight's seats and traveler list render after the heading changes: wait until both are present and stable.
-      let last = -1;
-      while (Date.now() < end + 4000) {
-        const n = document.querySelectorAll("[data-seat-map-seat-number]").length;
-        if (n && n === last && document.getElementById("seat-map-passenger-list")?.querySelector("button")) break;
-        last = n;
-        await sleep(400);
+    const tabList = tabs();
+    if (tabList.length) {
+      const tab = tabList[input.flight_index];
+      if (!tab) return { status: "no_such_flight", error_message: "The seat map has " + tabList.length + " flight(s)." };
+      if (tab.getAttribute("aria-selected") !== "true") {
+        const before = heading();
+        tab.click();
+        const end = Date.now() + 8000;
+        while (heading() === before && Date.now() < end) await sleep(250);
+        // The new flight's seats and traveler list render after the heading changes: wait until both are present and stable.
+        let last = -1;
+        while (Date.now() < end + 4000) {
+          const n = document.querySelectorAll("[data-seat-map-seat-number]").length;
+          if (n && n === last && document.getElementById("seat-map-passenger-list")?.querySelector("button")) break;
+          last = n;
+          await sleep(400);
+        }
+        if (tabs()[input.flight_index]?.getAttribute("aria-selected") !== "true") return { status: "error", error_message: "United did not show flight " + input.flight_index + "; nothing was chosen." };
       }
-      if (tabs()[input.flight_index]?.getAttribute("aria-selected") !== "true") return { status: "error", error_message: "United did not show flight " + input.flight_index + "; nothing was chosen." };
+    } else if (input.flight_index !== 0) {
+      return { status: "no_such_flight", error_message: "The seat map has 1 flight(s)." };
     }
     const travelerButtons = () => [...(document.getElementById("seat-map-passenger-list")?.querySelectorAll("button") || [])];
     const travelerSeat = () => {
@@ -89,12 +94,14 @@
     if (who.seat === seatNo) return done("selected");
     if (el.tagName !== "BUTTON" || el.disabled || /Occupied|Unavailable|Blocked/i.test(label)) return { status: "seat_unavailable", error_message: "Seat " + seatNo + " cannot be chosen (" + label + ").", actual_price: null };
     if (Math.abs(price - input.expected_price) >= 0.005) return { status: "stale_state", error_message: "Seat " + seatNo + " costs $" + price.toFixed(2) + ", not $" + input.expected_price.toFixed(2) + ". Confirm with the user; nothing was chosen.", actual_price: price };
+    const subBefore = subtotal();
     el.click();
     const end = Date.now() + 6000;
     while (travelerSeat().seat !== seatNo && Date.now() < end) await sleep(250);
     // United may ask to confirm exit-row or similar conditions in a dialog; report rather than accept it.
     const dialog = [...document.querySelectorAll("[role='dialog'], [role='alertdialog']")].find((d) => visible(d) && text(d));
     if (travelerSeat().seat !== seatNo) return { status: "error", error_message: dialog ? "United shows a dialog the user must answer: " + text(dialog).slice(0, 300) : "United did not assign seat " + seatNo + "; call list_seat_map." };
+    if (price > 0 && subBefore != null) for (const sEnd = Date.now() + 3000; subtotal() === subBefore && Date.now() < sEnd;) await sleep(200);
     return done("selected");
   }
 }]

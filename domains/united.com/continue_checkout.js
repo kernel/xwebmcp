@@ -1,5 +1,5 @@
 [{
-  kind: "page",
+  kind: "cdp",
   match: { url_patterns: ["https://united.com/*", "https://*.united.com/*"] },
   tool: {
     name: "continue_checkout",
@@ -42,7 +42,7 @@
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
   },
-  execute: async (input) => {
+  execute: async (input) => js(async (input) => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const visible = (e) => !!e && e.getClientRects().length > 0;
     const text = (e) => (e?.innerText || e?.textContent || "").replace(/\s+/g, " ").trim();
@@ -107,8 +107,9 @@
       if (missing.length) return { status: "missing_required_fields", error_message: "Required traveler fields are empty. The user enters traveler details on the page; tools never type them. Nothing was pressed.", step, missing_required_fields: [...new Set(missing)], ...t };
     }
     const label = { traveler_info: /^Continue$/i, travel_add_ons: /^Continue to seats$/i, seat_map: /^Continue to checkout$/i, travel_options: /^Next step$/i }[step];
-    const target = button(label);
-    if (!target) return { status: "error", error_message: "United's continue button for " + step + " is not visible. Nothing was pressed.", step, ...t };
+    let target = button(label);
+    for (const waitEnd = Date.now() + 5000; (!target || target.disabled || busy()) && Date.now() < waitEnd;) { await sleep(250); target = button(label); }
+    if (!target || target.disabled) return { status: "error", error_message: "United's continue button for " + step + " is not visible. Nothing was pressed.", step, ...t };
     target.click();
     const start = Date.now();
     const until = start + 25000;
@@ -136,5 +137,5 @@
       payment: "Use list_payment_methods, then select_payment_method or select_saved_payment_method. Card details, billing address and \"Agree and purchase\" are for the user."
     }[now];
     return { status: "continued", from_step: step, step: now, total_due: now === "seat_map" ? null : after.total_due, next_step: hint };
-  }
+  }, { arg: input })
 }]

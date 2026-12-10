@@ -83,7 +83,7 @@
     }
     const headings = [...document.querySelectorAll("h1, h2, h3")].filter(visible).map(text).join(" ");
     const returning = /RETURN ON/i.test(headings);
-    const roundTrip = /[?&]r=\d{4}-\d{2}-\d{2}/.test(location.search) || /tqp=R/.test(location.search);
+    const roundTrip = /[?&]r=\d{4}-\d{2}-\d{2}/.test(location.search) && !/[?&]tt=1(?:&|$)/.test(location.search);
     const nextPage = roundTrip && !returning ? "return_results" : "checkout";
     if (nextPage === "return_results") {
       // The departing choice stays on this document: click, confirm United switched to the

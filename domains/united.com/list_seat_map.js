@@ -78,24 +78,31 @@
     const heading = () => text([...document.querySelectorAll("h2")].find((h) => visible(h) && /^Select seats for /i.test(text(h))));
     if (Number.isInteger(input?.flight_index)) {
       const t = tabs();
-      if (!t[input.flight_index]) return { status: "no_such_flight", error_message: "The seat map has " + t.length + " flight(s); flight_index " + input.flight_index + " does not exist." };
-      if (t[input.flight_index].getAttribute("aria-selected") !== "true") {
-        const before = heading();
-        t[input.flight_index].click();
-        const end = Date.now() + 8000;
-        while (heading() === before && Date.now() < end) await sleep(250);
-        // The new flight's seats and traveler list render after the heading changes: wait until both are present and stable.
-        let last = -1;
-        while (Date.now() < end + 4000) {
-          const n = document.querySelectorAll("[data-seat-map-seat-number]").length;
-          if (n && n === last && document.getElementById("seat-map-passenger-list")?.querySelector("button")) break;
-          last = n;
-          await sleep(400);
+      if (t.length) {
+        if (!t[input.flight_index]) return { status: "no_such_flight", error_message: "The seat map has " + t.length + " flight(s); flight_index " + input.flight_index + " does not exist." };
+        if (t[input.flight_index].getAttribute("aria-selected") !== "true") {
+          const before = heading();
+          t[input.flight_index].click();
+          const end = Date.now() + 8000;
+          while (heading() === before && Date.now() < end) await sleep(250);
+          // The new flight's seats and traveler list render after the heading changes: wait until both are present and stable.
+          let last = -1;
+          while (Date.now() < end + 4000) {
+            const n = document.querySelectorAll("[data-seat-map-seat-number]").length;
+            if (n && n === last && document.getElementById("seat-map-passenger-list")?.querySelector("button")) break;
+            last = n;
+            await sleep(400);
+          }
+          if (tabs()[input.flight_index]?.getAttribute("aria-selected") !== "true") return { status: "error", error_message: "United did not switch to flight " + input.flight_index + "." };
         }
-        if (tabs()[input.flight_index]?.getAttribute("aria-selected") !== "true") return { status: "error", error_message: "United did not switch to flight " + input.flight_index + "." };
+      } else if (input.flight_index !== 0) {
+        return { status: "no_such_flight", error_message: "The seat map has 1 flight(s); flight_index " + input.flight_index + " does not exist." };
       }
     }
-    const flights = tabs().map((b, i) => ({ flight_index: i, label: text(b).replace(/^Showing seat map for\s*/i, ""), shown: b.getAttribute("aria-selected") === "true" }));
+    const tabList = tabs();
+    const flights = tabList.length
+      ? tabList.map((b, i) => ({ flight_index: i, label: text(b).replace(/^Showing seat map for\s*/i, ""), shown: b.getAttribute("aria-selected") === "true" }))
+      : [{ flight_index: 0, label: heading().replace(/^Select seats for\s*/i, "") || "Flight 1", shown: true }];
     const shown = flights.find((f) => f.shown);
     const list = document.getElementById("seat-map-passenger-list");
     const travelers = list ? [...list.querySelectorAll("button")].map((b, i) => {

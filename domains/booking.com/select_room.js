@@ -55,120 +55,434 @@
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
   },
   execute: async (input, context = {}) => {
-    const fail = (error_kind, error_message, extra) => ({ status: "error", error_kind, error_message, ...extra });
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(k => !["property_id", "rate_id", "expected_total", "page_url"].includes(k))) return fail("invalid_input", "Input must contain only property_id, rate_id, expected_total and page_url.");
-    if (typeof input.property_id !== "string" || !/^\d{1,20}$/.test(input.property_id)) return fail("invalid_input", "property_id must be the numeric ID from get_property.");
-    if (typeof input.rate_id !== "string" || input.rate_id.length > 120 || !/^[A-Za-z0-9]+(?:_[A-Za-z0-9]+){0,9}$/.test(input.rate_id)) return fail("invalid_input", "rate_id must be a rate_id from get_property.");
-    if (typeof input.expected_total !== "number" || !Number.isFinite(input.expected_total) || input.expected_total < 0) return fail("invalid_input", "expected_total must be the rate's price.total from get_property.");
-    const isDate = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v + "T00:00:00Z")) && new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
-    let pageUrl = null;
-    if (input.page_url !== undefined) {
-      try { pageUrl = typeof input.page_url === "string" && input.page_url.length <= 400 ? new URL(input.page_url) : null; } catch { pageUrl = null; }
-      if (!pageUrl || pageUrl.origin !== "https://www.booking.com" || pageUrl.username || pageUrl.password || !/^\/hotel\/[a-z]{2}\/[A-Za-z0-9._-]+\.html$/.test(pageUrl.pathname) || ![pageUrl.searchParams.get("checkin"), pageUrl.searchParams.get("checkout")].every(isDate) || !/^\d{1,2}$/.test(pageUrl.searchParams.get("group_adults") || "")) return fail("invalid_input", "page_url must be get_property's property.page_url, a dated www.booking.com property page.");
-    }
-    if (context.signal?.aborted) return fail("canceled", "Canceled; nothing was selected.");
-    // With page_url, act only on that page: open it from anywhere else (other dates or party included). Once the tab
-    // is on it, problems are reported rather than reopened, so a mismatch cannot loop.
-    const party = u => [u.searchParams.get("group_adults"), u.searchParams.get("group_children") ?? "0", u.searchParams.get("no_rooms") ?? "1", u.searchParams.getAll("age").sort().join(",")].join("|");
-    if (pageUrl) {
-      const here = new URL(window.location.href);
-      const atPageUrl = here.origin === pageUrl.origin && here.pathname === pageUrl.pathname && ["checkin", "checkout"].every(k => here.searchParams.get(k) === pageUrl.searchParams.get(k)) && party(here) === party(pageUrl);
-      if (!atPageUrl) {
-        setTimeout(() => window.location.assign(pageUrl.href), 100);
-        return { status: "opening_property_page", page_url: pageUrl.href, next_tool: "select_room" };
+    const fail = (error_kind, error_message, extra) => ({
+      status: "error",
+      error_kind,
+      error_message,
+      ...extra
+    });
+    const allowedKeys = ["property_id", "rate_id", "expected_total", "page_url"];
+    const isCanceled = () => !!context.signal?.aborted;
+    const isDateString = value => {
+      return typeof value === "string"
+        && /^\d{4}-\d{2}-\d{2}$/.test(value)
+        && Number.isFinite(Date.parse(value + "T00:00:00Z"))
+        && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
+    };
+    const isPropertyPath = pathname => /^\/hotel\/[a-z]{2}\/[A-Za-z0-9._-]+\.html$/.test(pathname);
+    const readRawText = element => {
+      return element ? (element.textContent || "").replace(/\s+/g, " ").trim() : "";
+    };
+    const readText = element => readRawText(element).slice(0, 600);
+    const getByTestId = testId => document.querySelector('[data-testid="' + testId + '"]');
+    const readScriptsText = () => {
+      return [...document.querySelectorAll("script")]
+        .map(script => script.textContent || "")
+        .join("\n");
+    };
+    const readConfigValue = (scriptsText, pattern) => {
+      return (pattern.exec(scriptsText) || [])[1] ?? null;
+    };
+    const readCount = (pattern, source) => {
+      const match = pattern.exec(source);
+      return match ? Number(match[1]) : null;
+    };
+    const readPartyKey = url => {
+      return [
+        url.searchParams.get("group_adults"),
+        url.searchParams.get("group_children") ?? "0",
+        url.searchParams.get("no_rooms") ?? "1",
+        url.searchParams.getAll("age").sort().join(",")
+      ].join("|");
+    };
+    const parsePageUrl = value => {
+      let pageUrl = null;
+      try {
+        pageUrl = typeof value === "string" && value.length <= 400 ? new URL(value) : null;
+      } catch {
+        pageUrl = null;
       }
-    }
-    if (window.location.origin !== "https://www.booking.com" || !/^\/hotel\/[a-z]{2}\/[A-Za-z0-9._-]+\.html$/.test(window.location.pathname)) return fail("wrong_page", "Open the property page for your dates (get_property's property.page_url) in this tab first. Nothing was selected.");
-    if (!/^en(-|$)/i.test(document.documentElement.getAttribute("lang") || "")) return fail("unsupported_language", "This tool reads English labels; switch the Booking.com page language to English first.");
-
-    const rawText = el => el ? (el.textContent || "").replace(/\s+/g, " ").trim() : "";
-    const text = el => rawText(el).slice(0, 600);
-    const tid = id => document.querySelector('[data-testid="' + id + '"]');
-    const scripts = [...document.querySelectorAll("script")].map(s => s.textContent || "").join("\n");
-    const config = re => (re.exec(scripts) || [])[1] ?? null;
-    const table = document.querySelector("#hprt-table");
-    if (!table && /awswaf|AwsWafIntegration/i.test(scripts) && /JavaScript is disabled|verify you are human/i.test(rawText(document.body))) return fail("challenge", "The page is a bot check, not a property page.");
-    if (config(/\bb_hotel_id\s*:\s*'(\d+)'/) !== input.property_id) return fail("wrong_page", "The open property page is not property " + input.property_id + ". Nothing was selected.");
-    const occupancy = text(tid("occupancy-config"));
-    const count = re => { const m = re.exec(occupancy); return m ? Number(m[1]) : null; };
-    // Booking.com can apply the party a session last searched instead of the one in the URL; rates and their ids
-    // can be the same for both, so check the party the page shows.
-    if (pageUrl && occupancy) {
-      const [adults, children, rooms, ages] = party(pageUrl).split("|");
-      const shownRooms = count(/(\d+)\s+rooms?/i);
-      // The reserve form lists the priced party, child ages included ("A,A,5"), as get_property checks it.
-      const room1 = document.querySelector('#hprt-form input[name="room1"]')?.getAttribute("value");
-      const shownAges = room1 ? room1.split(",").filter(t => /^\d+$/.test(t)).sort().join(",") : null;
-      if (count(/(\d+)\s+adults?/i) !== Number(adults) || (count(/(\d+)\s+child(?:ren)?/i) ?? 0) !== Number(children) || (shownRooms !== null && shownRooms !== Number(rooms)) || (shownAges !== null && shownAges !== ages)) {
-        return fail("wrong_page", "The property page shows " + occupancy + (shownAges ? " (child ages " + shownAges + ")" : "") + ", not the party in page_url; read the property again with get_property. Nothing was selected.");
+      const hasValidAdults = /^\d{1,2}$/.test(pageUrl?.searchParams.get("group_adults") || "");
+      const hasValidDates = [
+        pageUrl?.searchParams.get("checkin"),
+        pageUrl?.searchParams.get("checkout")
+      ].every(isDateString);
+      const isValidPageUrl = !!pageUrl
+        && pageUrl.origin === "https://www.booking.com"
+        && !pageUrl.username
+        && !pageUrl.password
+        && isPropertyPath(pageUrl.pathname)
+        && hasValidDates
+        && hasValidAdults;
+      return isValidPageUrl ? pageUrl : null;
+    };
+    const validateInput = rawInput => {
+      const hasOnlyAllowedKeys = rawInput
+        && typeof rawInput === "object"
+        && !Array.isArray(rawInput)
+        && !Object.keys(rawInput).some(key => !allowedKeys.includes(key));
+      if (!hasOnlyAllowedKeys) {
+        return fail(
+          "invalid_input",
+          "Input must contain only property_id, rate_id, expected_total and page_url."
+        );
       }
-    }
-    if (!table) return fail("wrong_page", "The property page shows no rates; open it with check-in and check-out dates. Nothing was selected.");
-    const rows = [...table.querySelectorAll("tr.js-rt-block-row")];
-    const selects = [...table.querySelectorAll('select[name^="nr_rooms_"]')];
-    if (selects.some(s => s.value !== "0" && s.getAttribute("name") !== "nr_rooms_" + input.rate_id)) return fail("selection_present", "Another rate already has rooms selected on this page; reload the page to clear it. Nothing was selected.");
-    const matches = rows.filter(r => r.getAttribute("data-block-id") === input.rate_id);
-    if (matches.length !== 1) return fail("rate_not_found", "The page has no rate " + input.rate_id + "; read the property again with get_property.");
-    const row = matches[0];
-    let head = null;
-    for (const candidate of rows) {
-      const h = candidate.querySelector("th.hprt-table-cell-roomtype");
-      if (h) head = h;
-      if (candidate === row) break;
-    }
-    // Partner Offer rows carry their own room header, whose link has no data-room-id.
-    const roomLink = head?.querySelector("a[data-room-id], a.hprt-roomtype-link");
-    if (!roomLink || !text(roomLink)) return fail("site_changed", "The rate cannot be matched to a room on the page.");
-    const roomId = /^\d{1,20}$/.test(roomLink.getAttribute("data-room-id") || "") ? roomLink.getAttribute("data-room-id") : null;
-    const partner = row.classList.contains("tpi_table__row") || /\bPartner Offer\b/.test(rawText(row.querySelector(".hprt-table-cell-conditions")));
-    const select = row.querySelector('select[name="nr_rooms_' + input.rate_id + '"]');
-    const one = select && [...select.querySelectorAll("option")].find(o => o.getAttribute("value") === "1" && !o.disabled && !o.closest("optgroup[disabled]"));
-    if (!select || select.disabled || select.matches(":disabled") || !one) return fail("rate_not_found", "The page does not offer one room of this rate.");
-    // The rate's places, read as get_property reads them: an occupancy cell or a "Guests: 2 adults, 1 child" line.
-    // A rate without a place for every guest reaches a checkout for fewer people than the party.
-    const occupancyCell = rawText(row.querySelector(".hprt-table-cell-occupancy"));
-    const sleeps = rawText(row.querySelector(".hprt-conditions-sleeps"));
-    const guestsLine = /^Guests?:/i.test(sleeps) ? sleeps : "";
-    const n = (re, s) => { const m = re.exec(s); return m ? Number(m[1]) : null; };
-    const maxAdults = n(/Max\.? adults?:\s*(\d+)/i, occupancyCell) ?? n(/(\d+)\s+adults?\b/i, guestsLine);
-    const maxChildren = maxAdults === null ? null : n(/Max\.? child(?:ren)?:\s*(\d+)/i, occupancyCell) ?? n(/(\d+)\s+child(?:ren)?\b/i, guestsLine) ?? 0;
-    const maxPeople = n(/Max\.? people:\s*(\d+)/i, occupancyCell) ?? n(/(\d+)\s+(?:people|guests)\b/i, guestsLine) ?? (/Only for 1 guest/i.test(occupancyCell) ? 1 : null);
-    const partyAdults = count(/(\d+)\s+adults?/i), partyChildren = count(/(\d+)\s+child(?:ren)?/i) ?? 0;
-    const plural = (k, one, many) => k + " " + (k === 1 ? one : many);
-    if (partyAdults !== null && ((maxPeople !== null && maxPeople < partyAdults) || (maxAdults !== null && maxAdults < partyAdults))) {
-      return fail("party_not_covered", "This rate has places for " + (maxAdults !== null ? plural(maxAdults, "adult", "adults") : plural(maxPeople, "guest", "guests")) + ", fewer than the " + plural(partyAdults, "adult", "adults") + " the page shows (" + occupancy + "); choose a rate get_property lists for this party. Nothing was selected.");
-    }
-    const fitsParty = partyAdults === null || (maxPeople === null && maxAdults === null) ? null : !((maxPeople !== null && maxPeople < partyAdults + partyChildren) || (maxAdults !== null && maxAdults + maxChildren < partyAdults + partyChildren));
-    const block = row.querySelector(".hprt-price-block");
-    if (block?.querySelector(".prd-genius-preview-rate-inline") || /members-only price/i.test(rawText(block))) return fail("login_required", "This rate is a members-only preview; it needs a signed-in Booking.com account. Nothing was selected.");
-    const totalEl = block?.querySelector(".bui-price-display__value");
-    const priceText = text(totalEl?.querySelector("span") || totalEl);
-    const token = /[\d][\d,.']*/.exec(priceText)?.[0];
-    const total = token && /^(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(token) ? Number(token.replace(/,/g, "")) : null;
-    if (total === null) return fail("site_changed", "The rate's total cannot be read.");
-    if (total !== input.expected_total) return fail("price_changed", "The page shows " + priceText + " for this rate, not " + input.expected_total + ". Nothing was selected.", { current_total: total });
-    const buttons = [...document.querySelectorAll("#hprt-form button.js-reservation-button")].filter(b => b.getClientRects().length);
-    if (buttons.length !== 1 || buttons[0].disabled) return fail("site_changed", "The page has no single \"I'll reserve\" button. Nothing was selected.");
-    if (context.signal?.aborted) return fail("canceled", "Canceled; nothing was selected.");
+      if (typeof rawInput.property_id !== "string" || !/^\d{1,20}$/.test(rawInput.property_id)) {
+        return fail(
+          "invalid_input",
+          "property_id must be the numeric ID from get_property."
+        );
+      }
+      if (
+        typeof rawInput.rate_id !== "string"
+        || rawInput.rate_id.length > 120
+        || !/^[A-Za-z0-9]+(?:_[A-Za-z0-9]+){0,9}$/.test(rawInput.rate_id)
+      ) {
+        return fail("invalid_input", "rate_id must be a rate_id from get_property.");
+      }
+      if (
+        typeof rawInput.expected_total !== "number"
+        || !Number.isFinite(rawInput.expected_total)
+        || rawInput.expected_total < 0
+      ) {
+        return fail(
+          "invalid_input",
+          "expected_total must be the rate's price.total from get_property."
+        );
+      }
+      let pageUrl = null;
+      if (rawInput.page_url !== undefined) {
+        pageUrl = parsePageUrl(rawInput.page_url);
+        if (!pageUrl) {
+          return fail(
+            "invalid_input",
+            "page_url must be get_property's property.page_url, a dated www.booking.com property page."
+          );
+        }
+      }
+      return {
+        property_id: rawInput.property_id,
+        rate_id: rawInput.rate_id,
+        expected_total: rawInput.expected_total,
+        page_url: pageUrl
+      };
+    };
+    const openTargetPageIfNeeded = pageUrl => {
+      if (!pageUrl) return null;
+      const currentUrl = new URL(window.location.href);
+      const matchesPageUrl = currentUrl.origin === pageUrl.origin
+        && currentUrl.pathname === pageUrl.pathname
+        && ["checkin", "checkout"].every(name => {
+          return currentUrl.searchParams.get(name) === pageUrl.searchParams.get(name);
+        })
+        && readPartyKey(currentUrl) === readPartyKey(pageUrl);
+      if (matchesPageUrl) return null;
+      setTimeout(() => window.location.assign(pageUrl.href), 100);
+      return {
+        status: "opening_property_page",
+        page_url: pageUrl.href,
+        next_tool: "select_room"
+      };
+    };
+    const readPageCounts = occupancyText => ({
+      adults: readCount(/(\d+)\s+adults?/i, occupancyText),
+      children: readCount(/(\d+)\s+child(?:ren)?/i, occupancyText) ?? 0,
+      rooms: readCount(/(\d+)\s+rooms?/i, occupancyText)
+    });
+    const validateAppliedParty = (pageUrl, occupancyText) => {
+      if (!pageUrl || !occupancyText) return null;
+      const [expectedAdults, expectedChildren, expectedRooms, expectedAges] = readPartyKey(pageUrl).split("|");
+      const shownCounts = readPageCounts(occupancyText);
+      const room1Value = document.querySelector('#hprt-form input[name="room1"]')?.getAttribute("value");
+      const shownAges = room1Value
+        ? room1Value
+            .split(",")
+            .filter(token => /^\d+$/.test(token))
+            .sort()
+            .join(",")
+        : null;
+      const adultsMismatch = shownCounts.adults !== Number(expectedAdults);
+      const childrenMismatch = shownCounts.children !== Number(expectedChildren);
+      const roomsMismatch = shownCounts.rooms !== null && shownCounts.rooms !== Number(expectedRooms);
+      const agesMismatch = shownAges !== null && shownAges !== expectedAges;
+      if (!adultsMismatch && !childrenMismatch && !roomsMismatch && !agesMismatch) return null;
+      return fail(
+        "wrong_page",
+        "The property page shows "
+          + occupancyText
+          + (shownAges ? " (child ages " + shownAges + ")" : "")
+          + ", not the party in page_url; read the property again with get_property. Nothing was selected."
+      );
+    };
+    const findRateRow = (rateRows, rateId) => {
+      const matches = rateRows.filter(row => row.getAttribute("data-block-id") === rateId);
+      return matches.length === 1 ? matches[0] : null;
+    };
+    const findRoomHeader = (rateRows, targetRow) => {
+      let roomHeader = null;
+      for (const rateRow of rateRows) {
+        const headerCell = rateRow.querySelector("th.hprt-table-cell-roomtype");
+        if (headerCell) roomHeader = headerCell;
+        if (rateRow === targetRow) return roomHeader;
+      }
+      return null;
+    };
+    const findOneRoomOption = selectElement => {
+      if (!selectElement) return null;
+      return [...selectElement.querySelectorAll("option")].find(option => {
+        return option.getAttribute("value") === "1"
+          && !option.disabled
+          && !option.closest("optgroup[disabled]");
+      }) || null;
+    };
+    const readRateCapacity = rateRow => {
+      const occupancyCellText = readRawText(rateRow.querySelector(".hprt-table-cell-occupancy"));
+      const sleepsText = readRawText(rateRow.querySelector(".hprt-conditions-sleeps"));
+      const guestsLine = /^Guests?:/i.test(sleepsText) ? sleepsText : "";
+      const maxAdults = readCount(/Max\.? adults?:\s*(\d+)/i, occupancyCellText)
+        ?? readCount(/(\d+)\s+adults?\b/i, guestsLine);
+      const maxChildren = maxAdults === null
+        ? null
+        : readCount(/Max\.? child(?:ren)?:\s*(\d+)/i, occupancyCellText)
+          ?? readCount(/(\d+)\s+child(?:ren)?\b/i, guestsLine)
+          ?? 0;
+      const maxPeople = readCount(/Max\.? people:\s*(\d+)/i, occupancyCellText)
+        ?? readCount(/(\d+)\s+(?:people|guests)\b/i, guestsLine)
+        ?? (/Only for 1 guest/i.test(occupancyCellText) ? 1 : null);
+      return {
+        occupancyCellText,
+        maxAdults,
+        maxChildren,
+        maxPeople
+      };
+    };
+    const formatPlural = (count, singular, plural) => {
+      return count + " " + (count === 1 ? singular : plural);
+    };
+    const readRateTotal = priceBlock => {
+      const totalElement = priceBlock?.querySelector(".bui-price-display__value");
+      const priceText = readText(totalElement?.querySelector("span") || totalElement);
+      const numericToken = /[\d][\d,.']*/.exec(priceText)?.[0];
+      const displayedTotal = numericToken && /^(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(numericToken)
+        ? Number(numericToken.replace(/,/g, ""))
+        : null;
+      return { priceText, displayedTotal };
+    };
+    const readReserveButton = () => {
+      const visibleButtons = [...document.querySelectorAll("#hprt-form button.js-reservation-button")]
+        .filter(button => button.getClientRects().length);
+      if (visibleButtons.length !== 1 || visibleButtons[0].disabled) return null;
+      return visibleButtons[0];
+    };
 
-    const conditions = row.querySelector(".hprt-table-cell-conditions");
-    const excluded = row.querySelector(".js-us-excluded-fees");
-    const under = text(row.querySelector(".prd-taxes-and-fees-under-price"));
-    const profile = !!tid("header-profile"), signIn = !!tid("header-sign-in-button");
-    const currency = text(tid("header-currency-picker-trigger"));
-    select.value = "1";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    const button = buttons[0];
-    setTimeout(() => button.click(), 100);
+    const validatedInput = validateInput(input);
+    if (validatedInput.status === "error") return validatedInput;
+    if (isCanceled()) return fail("canceled", "Canceled; nothing was selected.");
+
+    const pageRedirect = openTargetPageIfNeeded(validatedInput.page_url);
+    if (pageRedirect) return pageRedirect;
+
+    const onBookingPropertyPage = window.location.origin === "https://www.booking.com"
+      && isPropertyPath(window.location.pathname);
+    if (!onBookingPropertyPage) {
+      return fail(
+        "wrong_page",
+        "Open the property page for your dates (get_property's property.page_url) in this tab first. Nothing was selected."
+      );
+    }
+    if (!/^en(-|$)/i.test(document.documentElement.getAttribute("lang") || "")) {
+      return fail(
+        "unsupported_language",
+        "This tool reads English labels; switch the Booking.com page language to English first."
+      );
+    }
+
+    const scriptsText = readScriptsText();
+    const ratesTable = document.querySelector("#hprt-table");
+    const bodyText = readRawText(document.body);
+    const looksLikeChallenge = !ratesTable
+      && /awswaf|AwsWafIntegration/i.test(scriptsText)
+      && /JavaScript is disabled|verify you are human/i.test(bodyText);
+    if (looksLikeChallenge) {
+      return fail("challenge", "The page is a bot check, not a property page.");
+    }
+
+    const pagePropertyId = readConfigValue(scriptsText, /\bb_hotel_id\s*:\s*'(\d+)'/);
+    if (pagePropertyId !== validatedInput.property_id) {
+      return fail(
+        "wrong_page",
+        "The open property page is not property " + validatedInput.property_id + ". Nothing was selected."
+      );
+    }
+
+    const occupancyText = readText(getByTestId("occupancy-config"));
+    const appliedPartyError = validateAppliedParty(validatedInput.page_url, occupancyText);
+    if (appliedPartyError) return appliedPartyError;
+
+    if (!ratesTable) {
+      return fail(
+        "wrong_page",
+        "The property page shows no rates; open it with check-in and check-out dates. Nothing was selected."
+      );
+    }
+
+    const rateRows = [...ratesTable.querySelectorAll("tr.js-rt-block-row")];
+    const roomSelects = [...ratesTable.querySelectorAll('select[name^="nr_rooms_"]')];
+    const hasOtherSelection = roomSelects.some(selectElement => {
+      return selectElement.value !== "0"
+        && selectElement.getAttribute("name") !== "nr_rooms_" + validatedInput.rate_id;
+    });
+    if (hasOtherSelection) {
+      return fail(
+        "selection_present",
+        "Another rate already has rooms selected on this page; reload the page to clear it. Nothing was selected."
+      );
+    }
+
+    const rateRow = findRateRow(rateRows, validatedInput.rate_id);
+    if (!rateRow) {
+      return fail(
+        "rate_not_found",
+        "The page has no rate " + validatedInput.rate_id + "; read the property again with get_property."
+      );
+    }
+
+    const roomHeader = findRoomHeader(rateRows, rateRow);
+    const roomLink = roomHeader?.querySelector("a[data-room-id], a.hprt-roomtype-link");
+    if (!roomLink || !readText(roomLink)) {
+      return fail("site_changed", "The rate cannot be matched to a room on the page.");
+    }
+
+    const roomIdValue = roomLink.getAttribute("data-room-id") || "";
+    const roomId = /^\d{1,20}$/.test(roomIdValue) ? roomIdValue : null;
+    const isPartnerOffer = rateRow.classList.contains("tpi_table__row")
+      || /\bPartner Offer\b/.test(
+        readRawText(rateRow.querySelector(".hprt-table-cell-conditions"))
+      );
+
+    const roomSelect = rateRow.querySelector('select[name="nr_rooms_' + validatedInput.rate_id + '"]');
+    const oneRoomOption = findOneRoomOption(roomSelect);
+    const selectUnavailable = !roomSelect
+      || roomSelect.disabled
+      || roomSelect.matches(":disabled")
+      || !oneRoomOption;
+    if (selectUnavailable) {
+      return fail("rate_not_found", "The page does not offer one room of this rate.");
+    }
+
+    const pageCounts = readPageCounts(occupancyText);
+    const rateCapacity = readRateCapacity(rateRow);
+    const partyAdults = pageCounts.adults;
+    const partyChildren = pageCounts.children;
+    const lacksAdultCapacity = partyAdults !== null && (
+      (rateCapacity.maxPeople !== null && rateCapacity.maxPeople < partyAdults)
+      || (rateCapacity.maxAdults !== null && rateCapacity.maxAdults < partyAdults)
+    );
+    if (lacksAdultCapacity) {
+      const capacityText = rateCapacity.maxAdults !== null
+        ? formatPlural(rateCapacity.maxAdults, "adult", "adults")
+        : formatPlural(rateCapacity.maxPeople, "guest", "guests");
+      return fail(
+        "party_not_covered",
+        "This rate has places for "
+          + capacityText
+          + ", fewer than the "
+          + formatPlural(partyAdults, "adult", "adults")
+          + " the page shows ("
+          + occupancyText
+          + "); choose a rate get_property lists for this party. Nothing was selected."
+      );
+    }
+
+    const fitsParty = partyAdults === null || (
+      rateCapacity.maxPeople === null && rateCapacity.maxAdults === null
+    )
+      ? null
+      : !(
+          (rateCapacity.maxPeople !== null
+            && rateCapacity.maxPeople < partyAdults + partyChildren)
+          || (rateCapacity.maxAdults !== null
+            && rateCapacity.maxAdults + rateCapacity.maxChildren < partyAdults + partyChildren)
+        );
+
+    const priceBlock = rateRow.querySelector(".hprt-price-block");
+    const isMembersOnlyPreview = priceBlock?.querySelector(".prd-genius-preview-rate-inline")
+      || /members-only price/i.test(readRawText(priceBlock));
+    if (isMembersOnlyPreview) {
+      return fail(
+        "login_required",
+        "This rate is a members-only preview; it needs a signed-in Booking.com account. Nothing was selected."
+      );
+    }
+
+    const { priceText, displayedTotal } = readRateTotal(priceBlock);
+    if (displayedTotal === null) {
+      return fail("site_changed", "The rate's total cannot be read.");
+    }
+    if (displayedTotal !== validatedInput.expected_total) {
+      return fail(
+        "price_changed",
+        "The page shows "
+          + priceText
+          + " for this rate, not "
+          + validatedInput.expected_total
+          + ". Nothing was selected.",
+        { current_total: displayedTotal }
+      );
+    }
+
+    const reserveButton = readReserveButton();
+    if (!reserveButton) {
+      return fail(
+        "site_changed",
+        "The page has no single \"I'll reserve\" button. Nothing was selected."
+      );
+    }
+    if (isCanceled()) return fail("canceled", "Canceled; nothing was selected.");
+
+    const conditionsCell = rateRow.querySelector(".hprt-table-cell-conditions");
+    const excludedFees = rateRow.querySelector(".js-us-excluded-fees");
+    const underPriceText = readText(rateRow.querySelector(".prd-taxes-and-fees-under-price"));
+    const profileVisible = !!getByTestId("header-profile");
+    const signInVisible = !!getByTestId("header-sign-in-button");
+    const currencyLabel = readText(getByTestId("header-currency-picker-trigger"));
+
+    roomSelect.value = "1";
+    roomSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    setTimeout(() => reserveButton.click(), 100);
+
     return {
-      status: "navigation_scheduled", property_id: input.property_id, rate_id: input.rate_id, room_id: roomId, room_name: text(roomLink).slice(0, 300), partner_offer: partner,
-      check_in: config(/"b_checkin_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/), check_out: config(/"b_checkout_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/),
-      adults: count(/(\d+)\s+adults?/i), children: occupancy ? count(/(\d+)\s+child(?:ren)?/i) ?? 0 : null, rooms: count(/(\d+)\s+rooms?/i),
-      currency: /^[A-Z]{3}$/.test(currency) ? currency : null, displayed_total: total,
-      taxes_and_fees_excluded: excluded ? text(excluded).replace(/^Excluded:\s*/i, "") : /^\+/.test(under) ? under.replace(/^\+\s*/, "") : null,
-      cancellation: text(conditions?.querySelector('[data-testid="cancellation-policy"] [data-testid="policy-title"]')) || null,
+      status: "navigation_scheduled",
+      property_id: validatedInput.property_id,
+      rate_id: validatedInput.rate_id,
+      room_id: roomId,
+      room_name: readText(roomLink).slice(0, 300),
+      partner_offer: isPartnerOffer,
+      check_in: readConfigValue(
+        scriptsText,
+        /"b_checkin_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/
+      ),
+      check_out: readConfigValue(
+        scriptsText,
+        /"b_checkout_date"\s*:\s*'(\d{4}-\d{2}-\d{2})'/
+      ),
+      adults: pageCounts.adults,
+      children: occupancyText ? pageCounts.children : null,
+      rooms: pageCounts.rooms,
+      currency: /^[A-Z]{3}$/.test(currencyLabel) ? currencyLabel : null,
+      displayed_total: displayedTotal,
+      taxes_and_fees_excluded: excludedFees
+        ? readText(excludedFees).replace(/^Excluded:\s*/i, "")
+        : /^\+/.test(underPriceText)
+          ? underPriceText.replace(/^\+\s*/, "")
+          : null,
+      cancellation: readText(
+        conditionsCell?.querySelector(
+          '[data-testid="cancellation-policy"] [data-testid="policy-title"]'
+        )
+      ) || null,
       fits_party: fitsParty,
-      signed_in: profile === signIn ? null : profile,
+      signed_in: profileVisible === signInVisible ? null : profileVisible,
       next_tool: "get_checkout_step"
     };
   }

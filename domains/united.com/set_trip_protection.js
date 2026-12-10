@@ -63,14 +63,27 @@
     const price = money(lab(yes[0]));
     const before = total();
     if (before == null) return { status: "error", error_message: "Could not read the cart's Total due; nothing was clicked.", total_due: null };
+    const seatCharges = () => {
+      const m = /Price breakdown([\s\S]*?)Total due/i.exec(text(document.body));
+      if (!m) return 0;
+      let sum = 0;
+      for (const hit of m[1].matchAll(/(?:Economy Plus|Preferred seats?|Seat selection|\bSeats?)[®™℠]?\s*\$\s?([\d,]+\.\d{2})/gi)) sum += Number(hit[1].replace(/,/g, ""));
+      return sum;
+    };
     // United re-quotes the premium a moment after the cart total changes (an "Update on Insurance Quote" notice). The
-    // decline option names the trip amount the quote is for; act only when it matches the cart (minus an accepted premium).
-    // Some carts word the decline option without a trip amount ("No, I don't want to purchase this travel insurance."):
-    // freshness is then unknown (null), and accept is verified afterwards by the total rising by exactly the premium.
+    // decline option names the trip amount the quote is for; United excludes paid seat upgrades (and their tax) from
+    // that insured trip amount. Some carts word the decline option without a trip amount ("No, I don't want to purchase
+    // this travel insurance."): freshness is then unknown (null), and accept is verified afterwards by the total rising
+    // by exactly the premium.
     const quoteFresh = () => {
       const trip = money(lab(no[0])), prem = money(lab(yes[0])), t = total();
       if (trip == null) return null;
-      return t != null && near(trip + (yes[0].checked ? prem || 0 : 0), t);
+      if (t == null) return false;
+      const uninsured = t - (yes[0].checked ? prem || 0 : 0);
+      if (near(trip, uninsured)) return true;
+      const seats = seatCharges();
+      const excluded = uninsured - trip;
+      return seats > 0 && !/Update on Insurance Quote/i.test(text(document.body)) && excluded >= seats - 0.01 && excluded <= seats * 1.25 + 0.01;
     };
     if (quoteFresh() === false) return { status: "stale_state", error_message: "United's insurance quote is for a different trip total than the cart shows (it is being re-quoted after a cart change). Call list_travel_add_ons again in a few seconds. Nothing was clicked.", total_due: before, actual_price: price };
     if (!near(before, input.expected_total_due)) return { status: "stale_state", error_message: "The cart's total due is $" + before.toFixed(2) + ", not $" + input.expected_total_due.toFixed(2) + ". Nothing was clicked.", total_due: before, actual_price: price };

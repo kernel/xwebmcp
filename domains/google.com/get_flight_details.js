@@ -951,45 +951,157 @@
       return gfFit(await (async () => {
         const args = input || {};
         const self = "get_flight_details";
-        const ref = Object.keys(args).every(k => k === "selection_ref") ? gfDecodeRef(args.selection_ref) : null;
-        const answer = (envelope, status, message, extra = {}) => ({ ...envelope, status, message, clicked: false, flight: null, price_changed: false, ...extra });
+        const hasOnlySelectionRef = Object.keys(args).every(key => key === "selection_ref");
+        const ref = hasOnlySelectionRef ? gfDecodeRef(args.selection_ref) : null;
+        const answer = (envelope, status, message, extra = {}) => ({
+          ...envelope,
+          status,
+          message,
+          clicked: false,
+          flight: null,
+          price_changed: false,
+          ...extra
+        });
+        const sameSearchContext = search => JSON.stringify(gfSearchContext(search)) === JSON.stringify(ref.search);
+        const sameOutbound = selected => JSON.stringify(selected) === JSON.stringify(ref.outbound);
+        const samePrice = priceNow => JSON.stringify(priceNow) === JSON.stringify(ref.price);
+        const formatPrice = priceValue => priceValue ? priceValue.join(" ") : "no price";
+        const itineraryNumbers = () => gfFlightNumbers(ref.itinerary).join(", ");
         if (!ref) {
           const out = await gfRead({ self, flights: false, settle_by_ms: Date.now() + 5000 });
-          return answer(out.envelope, "invalid_input", "selection_ref is not a valid, complete reference from list_flights or another results tool (it may have been truncated or edited). Nothing was clicked.");
+          return answer(
+            out.envelope,
+            "invalid_input",
+            "selection_ref is not a valid, complete reference from list_flights or another results tool (it may have been truncated or edited). Nothing was clicked."
+          );
         }
-        const { refusal, before } = await gfReadyForAction(self, { flights: false, example_key: gfRefKey(ref) });
-        if (refusal) return answer(refusal, refusal.status, refusal.message);
+        const { refusal, before } = await gfReadyForAction(self, {
+          flights: false,
+          example_key: gfRefKey(ref)
+        });
+        if (refusal) {
+          return answer(refusal, refusal.status, refusal.message);
+        }
         const s = before.snapshot;
-        const numbers = gfFlightNumbers(ref.itinerary).join(", ");
-        if (JSON.stringify(gfSearchContext(s.search)) !== JSON.stringify(ref.search)) return answer(before.envelope, "wrong_search", "selection_ref belongs to a different search (route, dates, travelers, cabin or trip type) than this page. Nothing was clicked.");
-        if (ref.leg !== s.leg) return answer(before.envelope, "wrong_leg", "selection_ref is for the " + ref.leg + " leg but the page shows " + s.leg + " flights. Nothing was clicked; use list_flights for current references.");
-        if (ref.leg === "returning" && JSON.stringify(s.search.legs[0].selected) !== JSON.stringify(ref.outbound)) return answer(before.envelope, "outbound_mismatch", "This returning reference was listed for another departing flight (" + gfFlightNumbers(ref.outbound).join(", ") + "). Nothing was clicked.");
-        const found = before.rows.filter(r => r.identity === gfRefKey(ref));
-        if (!found.length) {
-          const hidden = s.controls.more ? " Google collapses more rows behind 'View more flights' (show_more_flights); it may also have been filtered out." : " It may have been filtered out or replaced.";
-          const recovery = await gfEnvelope(s, { self, status: "not_visible", message: "", flights: false, prefer: ["show_more_flights", "list_flights"] });
-          return answer(recovery.envelope, "not_visible", "The itinerary " + numbers + " departing " + ref.departure + " is not among the " + before.rows.length + " rows Google renders now." + hidden + " Nothing was clicked.");
+        const numbers = itineraryNumbers();
+        if (!sameSearchContext(s.search)) {
+          return answer(
+            before.envelope,
+            "wrong_search",
+            "selection_ref belongs to a different search (route, dates, travelers, cabin or trip type) than this page. Nothing was clicked."
+          );
         }
-        if (found.length > 1) return answer(before.envelope, "ambiguous", "The itinerary appears in " + found.length + " rows; refusing to guess. Nothing was clicked.");
+        if (ref.leg !== s.leg) {
+          return answer(
+            before.envelope,
+            "wrong_leg",
+            "selection_ref is for the " + ref.leg + " leg but the page shows " + s.leg + " flights. Nothing was clicked; use list_flights for current references."
+          );
+        }
+        if (ref.leg === "returning" && !sameOutbound(s.search.legs[0].selected)) {
+          const outbound = gfFlightNumbers(ref.outbound).join(", ");
+          return answer(
+            before.envelope,
+            "outbound_mismatch",
+            "This returning reference was listed for another departing flight (" + outbound + "). Nothing was clicked."
+          );
+        }
+
+        const found = before.rows.filter(row => row.identity === gfRefKey(ref));
+        if (!found.length) {
+          const hidden = s.controls.more
+            ? " Google collapses more rows behind 'View more flights' (show_more_flights); it may also have been filtered out."
+            : " It may have been filtered out or replaced.";
+          const recovery = await gfEnvelope(s, {
+            self,
+            status: "not_visible",
+            message: "",
+            flights: false,
+            prefer: ["show_more_flights", "list_flights"]
+          });
+          return answer(
+            recovery.envelope,
+            "not_visible",
+            "The itinerary " + numbers + " departing " + ref.departure + " is not among the " + before.rows.length + " rows Google renders now." + hidden + " Nothing was clicked."
+          );
+        }
+        if (found.length > 1) {
+          return answer(
+            before.envelope,
+            "ambiguous",
+            "The itinerary appears in " + found.length + " rows; refusing to guess. Nothing was clicked."
+          );
+        }
+
         const row = found[0];
         const toggle = gfDetailToggle(row.li);
-        if (!row.panel_open && (!toggle || gfDisabled(toggle))) return answer(before.envelope, "unavailable", "Google shows " + (toggle ? "this row's flight-details control disabled" : "no flight-details control on this row") + ". Nothing was clicked.");
+        if (!row.panel_open && (!toggle || gfDisabled(toggle))) {
+          const reason = toggle
+            ? "this row's flight-details control disabled"
+            : "no flight-details control on this row";
+          return answer(before.envelope, "unavailable", "Google shows " + reason + ". Nothing was clicked.");
+        }
+
         let clicked = false;
         if (!row.panel_open) {
           toggle.click();
           clicked = true;
-          await gfWaitFor(() => gfPanelOpen(row.li) && row.li.querySelectorAll(".c257Jb").length >= ref.itinerary.length, 8000);
+          await gfWaitFor(
+            () => gfPanelOpen(row.li) && row.li.querySelectorAll(".c257Jb").length >= ref.itinerary.length,
+            8000
+          );
         }
-        const after = await gfRead({ self, settle_by_ms: Date.now() + 10000, flights: false, example_key: gfRefKey(ref), prefer: ["select_flight"] });
-        const now = after.rows.filter(r => r.identity === gfRefKey(ref));
+
+        const after = await gfRead({
+          self,
+          settle_by_ms: Date.now() + 10000,
+          flights: false,
+          example_key: gfRefKey(ref),
+          prefer: ["select_flight"]
+        });
+        const now = after.rows.filter(rowEntry => rowEntry.identity === gfRefKey(ref));
         const extra = { clicked };
-        if (now.length !== 1) return answer(after.envelope, "unconfirmed", "The row changed while its panel was opening; read the list again with list_flights.", extra);
-        if (!now[0].panel_open) return answer(after.envelope, "unconfirmed", "Google did not open the flight-details panel in time." + (clicked ? " The toggle was clicked once; do not click again blindly." : ""), extra);
-        if (!now[0].details_read || !now[0].key) return answer(after.envelope, "detail_mismatch", "Google's flight-details panel does not match " + numbers + " (" + (now[0].missing.join(", ") || "unreadable segments") + "); its contents are not reported.", extra);
+        if (now.length !== 1) {
+          return answer(
+            after.envelope,
+            "unconfirmed",
+            "The row changed while its panel was opening; read the list again with list_flights.",
+            extra
+          );
+        }
+        if (!now[0].panel_open) {
+          const retryWarning = clicked
+            ? " The toggle was clicked once; do not click again blindly."
+            : "";
+          return answer(
+            after.envelope,
+            "unconfirmed",
+            "Google did not open the flight-details panel in time." + retryWarning,
+            extra
+          );
+        }
+        if (!now[0].details_read || !now[0].key) {
+          const missing = now[0].missing.join(", ") || "unreadable segments";
+          return answer(
+            after.envelope,
+            "detail_mismatch",
+            "Google's flight-details panel does not match " + numbers + " (" + missing + "); its contents are not reported.",
+            extra
+          );
+        }
+
         const flight = gfFlightOut(now[0], now[0].position, after.snapshot);
         const priceNow = now[0].price ? [now[0].price.amount, now[0].price.currency_label] : null;
-        const priceChanged = JSON.stringify(priceNow) !== JSON.stringify(ref.price);
-        return answer(after.envelope, "ok", "Flight details for " + numbers + " at position " + flight.position + (priceChanged ? "; Google now shows " + (priceNow ? priceNow.join(" ") : "no price") + " instead of " + (ref.price ? ref.price.join(" ") : "no price") + ", so use flight.selection_ref" : "") + ".", { ...extra, flight, price_changed: priceChanged });
+        const priceChanged = !samePrice(priceNow);
+        const priceNote = priceChanged
+          ? "; Google now shows " + formatPrice(priceNow) + " instead of " + formatPrice(ref.price) + ", so use flight.selection_ref"
+          : "";
+        return answer(
+          after.envelope,
+          "ok",
+          "Flight details for " + numbers + " at position " + flight.position + priceNote + ".",
+          { ...extra, flight, price_changed: priceChanged }
+        );
       })());
     }
   }];
