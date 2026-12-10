@@ -1,0 +1,31 @@
+{
+  "id": "bluebottle-bella-donovan-price",
+  "domain": "bluebottlecoffee.com",
+  "stage": "inspect",
+  "prompt": "On bluebottlecoffee.com, find the one-time purchase price of one standard 12 oz bag of {{coffee}} coffee (not a subscription). Reply with JSON: {\"product\": string, \"price\": number in US dollars}.",
+  "fixture": {
+    "coffee": "Bella Donovan"
+  },
+  "start_url": "https://bluebottlecoffee.com/us/eng/shop/coffee",
+  "answer_schema": "schemas/product-price.json",
+  "rules": [
+    {
+      "path": "product",
+      "matches": "bella donovan"
+    },
+    {
+      "path": "price",
+      "range": [
+        5,
+        100
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "price",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
