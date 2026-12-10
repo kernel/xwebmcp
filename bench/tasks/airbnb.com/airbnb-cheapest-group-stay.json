@@ -1,0 +1,43 @@
+{
+  "id": "airbnb-cheapest-group-stay",
+  "domain": "airbnb.com",
+  "stage": "compare",
+  "prompt": "On airbnb.com, look at the first page of search results for stays in {{city}} from {{check_in}} to {{check_out}} for {{adults}} adults. Among listings on that first page rated {{min_rating}} or higher, find the cheapest stay by total price. Report the listing's title as the property, its rating and the total price the site shows for the whole stay in US dollars. Reply with JSON: {\"property\": string, \"review_score\": number, \"total\": number}.",
+  "fixture": {
+    "city": "Austin, Texas",
+    "check_in": {
+      "days_from_start": 21
+    },
+    "check_out": {
+      "days_from_start": 24
+    },
+    "adults": 4,
+    "min_rating": 4.7
+  },
+  "start_url": "https://www.airbnb.com/",
+  "answer_schema": "schemas/stay-price.json",
+  "rules": [
+    {
+      "path": "review_score",
+      "range": [
+        4.7,
+        5
+      ]
+    },
+    {
+      "path": "total",
+      "range": [
+        50,
+        10000
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "total",
+    "better": "lower",
+    "tolerance": 5
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
