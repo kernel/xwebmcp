@@ -1,0 +1,44 @@
+{
+  "id": "resy-top-rated-times-chicago",
+  "domain": "resy.com",
+  "stage": "inspect",
+  "prompt": "On resy.com, open {{city}}'s Top Rated list, find the first restaurant listed that has open dinner tables for {{party}} on {{date}} between {{from}} and {{to}}, and list every open reservation time it offers in that window. Do not select a time or open a booking dialog. Reply with JSON: {\"restaurant\": string, \"times\": [\"HH:MM\"]}, each time once, in 24-hour local time.",
+  "fixture": {
+    "city": "Chicago",
+    "party": 2,
+    "date": {
+      "days_from_start": 10
+    },
+    "from": "17:00",
+    "to": "21:30"
+  },
+  "start_url": "https://resy.com/cities/chicago-il",
+  "answer_schema": "schemas/available-times.json",
+  "rules": [
+    {
+      "path": "times",
+      "count": [
+        1,
+        40
+      ]
+    },
+    {
+      "path": "times[]",
+      "range": [
+        "{{from}}",
+        "{{to}}"
+      ]
+    },
+    {
+      "path": "times[]",
+      "unique": true
+    }
+  ],
+  "agreement": {
+    "path": "times[]",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

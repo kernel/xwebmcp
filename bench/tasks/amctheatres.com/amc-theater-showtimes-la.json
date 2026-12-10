@@ -1,0 +1,43 @@
+{
+  "id": "amc-theater-showtimes-la",
+  "domain": "amctheatres.com",
+  "stage": "inspect",
+  "prompt": "On amctheatres.com, list every movie and every showtime at {{theater}} in {{city}} on {{date}}. Reply with JSON: {\"theater\": string, \"date\": \"YYYY-MM-DD\", \"films\": [{\"title\": string, \"showtimes\": [\"HH:MM\"]}]}, times in 24-hour local time.",
+  "fixture": {
+    "theater": "AMC Century City 15",
+    "city": "Los Angeles, CA",
+    "date": {
+      "days_from_start": 3
+    }
+  },
+  "start_url": "https://www.amctheatres.com/",
+  "answer_schema": "schemas/theater-showtimes.json",
+  "rules": [
+    {
+      "path": "date",
+      "equals": "{{date}}"
+    },
+    {
+      "path": "theater",
+      "matches": "century city"
+    },
+    {
+      "path": "films",
+      "count": [
+        1,
+        60
+      ]
+    },
+    {
+      "path": "films[].title",
+      "unique": true
+    }
+  ],
+  "agreement": {
+    "path": "films[].showtimes[]",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

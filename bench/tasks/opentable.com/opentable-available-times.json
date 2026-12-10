@@ -5,26 +5,26 @@
   "prompt": "On opentable.com, find every time OpenTable offers for a standard table for {{party}} at {{restaurant}} in {{city}} on {{date}} from {{from}} to {{to}}. Do not select a time, since that holds the table. Reply with JSON: {\"restaurant\": string, \"times\": [\"HH:MM\"]}, the times in 24-hour local time.",
   "fixture": {
     "party": 2,
-    "restaurant": "Kokkari Estiatorio",
+    "restaurant": "Fogo de Chão Brazilian Steakhouse - San Francisco",
     "city": "San Francisco",
     "date": {
-      "days_from_start": 14
+      "days_from_start": 10
     },
-    "from": "18:00",
-    "to": "21:00"
+    "from": "17:00",
+    "to": "21:30"
   },
   "start_url": "https://www.opentable.com/",
   "answer_schema": "schemas/available-times.json",
   "rules": [
     {
       "path": "restaurant",
-      "matches": "kokkari"
+      "matches": "fogo de ch"
     },
     {
       "path": "times",
       "count": [
         1,
-        30
+        40
       ]
     },
     {
