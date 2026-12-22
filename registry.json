@@ -5351,6 +5351,68 @@
       "url_patterns_reason": "Narrowed to United's booking checkout (www.united.com/*/book-flight/*), where the travel options step with the insurance question lives."
     },
     {
+      "domain": "x.com",
+      "tool": "draft_post",
+      "file": "domains/x.com/draft_post.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com, the only host that serves the posts, profiles, search and composer these tools use; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Opens X's composer link with the text filled in; never publishes. Tested live signed out only: X redirected to sign-in with the text and reply target kept in the redirect. The filled composer has not been seen in a signed-in session. Links over 9,000 characters are refused because X answers very long ones with 503."
+    },
+    {
+      "domain": "x.com",
+      "tool": "get_post",
+      "file": "domains/x.com/get_post.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com, the only host that serves the posts, profiles, search and composer these tools use; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "verified",
+      "last_verified": "2026-12-22",
+      "notes": "Reads the open page only; no requests. Live signed-out reads matched the page for a standalone post, a thread reply, a quote post, a media-only post, a long post and post 20; from another x.com page it returns wrong_page and the caller opens entry_url first. Independent QA compared outputs with the page and checked missing post, wrong page and invalid input. Signed-in pages are untested. Missing-post detection supports English pages only.",
+      "provenance": {
+        "qa_agent": "agt_9da9a77dc1ce57c01771"
+      }
+    },
+    {
+      "domain": "x.com",
+      "tool": "get_profile",
+      "file": "domains/x.com/get_profile.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com, the only host that serves the posts, profiles, search and composer these tools use; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "verified",
+      "last_verified": "2026-12-22",
+      "notes": "Reads the open page only; no requests. Live signed-out reads of several public profiles and one protected profile matched the page; from another x.com page it returns wrong_page and the caller opens entry_url first. Independent QA compared outputs with the page and checked missing handle, wrong page and invalid input. Signed-in pages are untested. Missing-account detection supports English pages only.",
+      "provenance": {
+        "qa_agent": "agt_9da9a77dc1ce57c01771"
+      }
+    },
+    {
+      "domain": "x.com",
+      "tool": "search_posts",
+      "file": "domains/x.com/search_posts.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com, the only host that serves the posts, profiles, search and composer these tools use; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Reads the open results page only; no requests. X requires sign-in for search, so a real results page has not been tested. Live checks covered wrong_page, login_required and reading the same post cards on public profile pages. No-results detection supports English pages only."
+    },
+    {
       "domain": "youtube.com",
       "tool": "get_channel",
       "file": "domains/youtube.com/get_channel.js",
