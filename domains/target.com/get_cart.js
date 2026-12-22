@@ -43,106 +43,287 @@
   },
   execute: async (input) => {
     const ORIGIN = "https://www.target.com";
-    const REDSKY = "https://redsky.target.com/redsky_aggregations/v1/web/";
     const CARTS = "https://carts.target.com/web_checkouts/v1/";
+    const CART_FIELDS = "field_groups=CART%2CCART_ITEMS%2CSUMMARY";
     const CHALLENGE = "Target's bot protection (PerimeterX) is blocking automated requests from this browser. A person has to complete the 'Press & hold' verification on target.com in this browser; wait a few minutes and do not retry automatically.";
-    const fail = (kind, message) => ({ status: "error", error_kind: kind, error_message: message });
-    const cents = value => typeof value === "number" && isFinite(value) ? Math.round(value * 100) : null;
-    const decode = text => typeof text !== "string" ? null : text
-      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
-      .replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&reg;/g, "\u00ae").replace(/&trade;/g, "\u2122").replace(/&nbsp;/g, " ").replace(/&ndash;/g, "–").replace(/&mdash;/g, "—").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-    const session = requireStore => {
-      // The tool runs in the page it was invoked on: only www.target.com pages carry the site's API configuration and request signing, and checkout pages are never used.
-      if (location.origin !== ORIGIN || /^\/checkout(\/|$)|^\/co-/i.test(location.pathname)) return { error: fail("wrong_page", "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed.") };
-      if (/access to this page has been denied/i.test(document.title) || document.querySelector("[id^='px-captcha']")) return { error: fail("challenge", CHALLENGE) };
-      const config = window.__CONFIG__ || {};
-      const key = typeof config.defaultServicesApiKey === "string" ? config.defaultServicesApiKey : null;
-      if (!key) return { error: fail("site_error", "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed.") };
+    const fail = (kind, message) => ({
+      status: "error",
+      error_kind: kind,
+      error_message: message
+    });
+    const cents = value =>
+      typeof value === "number" && isFinite(value)
+        ? Math.round(value * 100)
+        : null;
+    const decode = text =>
+      typeof text !== "string"
+        ? null
+        : text
+            .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+            .replace(/&#x([0-9a-f]+);/gi, (_, n) =>
+              String.fromCharCode(parseInt(n, 16))
+            )
+            .replace(/&quot;/g, "\"")
+            .replace(/&apos;/g, "'")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&reg;/g, "\u00ae")
+            .replace(/&trade;/g, "\u2122")
+            .replace(/&nbsp;/g, " ")
+            .replace(/&ndash;/g, "–")
+            .replace(/&mdash;/g, "—")
+            .replace(/&amp;/g, "&")
+            .replace(/\s+/g, " ")
+            .trim();
+    const validateInput = value => {
+      if (value === undefined) return null;
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return fail("invalid_input", "This tool takes no input.");
+      }
+      if (Object.keys(value).length !== 0) {
+        return fail("invalid_input", "This tool takes no input.");
+      }
+      return null;
+    };
+    const ensureSupportedPage = () => {
+      const isCheckout = /^\/checkout(\/|$)|^\/co-/i.test(location.pathname);
+      if (location.origin !== ORIGIN || isCheckout) {
+        return fail(
+          "wrong_page",
+          "Open https://www.target.com/ (or any www.target.com page except checkout) in this tab, then call again. Nothing was changed."
+        );
+      }
+      return null;
+    };
+    const ensureNotBlocked = () => {
+      if (
+        /access to this page has been denied/i.test(document.title) ||
+        document.querySelector("[id^='px-captcha']")
+      ) {
+        return fail("challenge", CHALLENGE);
+      }
+      return null;
+    };
+    const parseCookies = () => {
       const cookies = {};
       for (const part of document.cookie.split(";")) {
-        const at = part.indexOf("=");
-        if (at < 1) continue;
-        const name = part.slice(0, at).trim();
-        let value = part.slice(at + 1).trim();
-        try { value = decodeURIComponent(value); } catch { /* keep the raw value */ }
+        const equalsAt = part.indexOf("=");
+        if (equalsAt < 1) continue;
+        const name = part.slice(0, equalsAt).trim();
+        let value = part.slice(equalsAt + 1).trim();
+        try {
+          value = decodeURIComponent(value);
+        } catch {
+          // Keep the raw cookie value when it is not URI-encoded.
+        }
         if (!(name in cookies)) cookies[name] = value;
       }
-      const fiats = {};
-      for (const part of (cookies.fiatsCookie || "").split("|")) { const m = /^(DS[INZ])_(.*)$/.exec(part); if (m) fiats[m[1]] = m[2]; }
-      const place = (cookies.GuestLocation || cookies.UserLocation || "").split("|");
+      return cookies;
+    };
+    const readSessionType = cookies => {
+      const payload = (cookies.idToken || "").split(".")[1];
+      if (!payload) return "unknown";
+      let tokenType = null;
+      try {
+        tokenType = JSON.parse(
+          atob(payload.replace(/-/g, "+").replace(/_/g, "/"))
+        ).sut || null;
+      } catch {
+        tokenType = null;
+      }
+      if (tokenType === "G") return "guest";
+      if (tokenType === "R") return "registered";
+      return "unknown";
+    };
+    const readSessionContext = () => {
+      const pageError = ensureSupportedPage();
+      if (pageError) return { error: pageError };
+      const challengeError = ensureNotBlocked();
+      if (challengeError) return { error: challengeError };
+
+      const config = window.__CONFIG__ || {};
+      const apiKey =
+        typeof config.defaultServicesApiKey === "string"
+          ? config.defaultServicesApiKey
+          : null;
+      if (!apiKey) {
+        return {
+          error: fail(
+            "site_error",
+            "This Target page has not loaded its API configuration; wait for it to finish loading and call again. Nothing was changed."
+          )
+        };
+      }
+
+      const cookies = parseCookies();
       const visitorId = cookies.visitorId || "";
-      if (!visitorId) return { error: fail("site_error", "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed.") };
-      if (requireStore && !/^\d+$/.test(fiats.DSI || "")) return { error: fail("no_store", "No Target store is selected in this browser session. Choose a store on target.com yourself; these tools never change the store or address.") };
-      // Only the session-type claim of the site's token is read; the token never leaves the page.
-      let kind = null;
-      try { kind = JSON.parse(atob((cookies.idToken || "").split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sut || null; } catch { /* no token yet */ }
-      const storeId = /^\d+$/.test(fiats.DSI || "") ? fiats.DSI : null;
-      const listed = ((window.__TGT_DATA__ || {}).serverLocationVariables || {}).store_ids;
-      const nearby = typeof listed === "string" && storeId && listed.split(",")[0] === storeId ? listed.split(",").filter(id => /^\d+$/.test(id)) : (storeId ? [storeId] : []);
+      if (!visitorId) {
+        return {
+          error: fail(
+            "site_error",
+            "The Target session has no visitor id yet; load target.com normally and call again. Nothing was changed."
+          )
+        };
+      }
+
       return {
-        key, visitorId, nearby,
-        sessionType: kind === "G" ? "guest" : kind === "R" ? "registered" : "unknown",
-        store: storeId ? { store_id: storeId, name: fiats.DSN || null, postal_code: fiats.DSZ || null } : null,
-        location: { postal_code: /^\d{5}$/.test(place[0] || "") ? place[0] : null, latitude: place[1] || null, longitude: place[2] || null, state: place[3] || null }
+        key: apiKey,
+        visitorId,
+        sessionType: readSessionType(cookies)
       };
     };
     const call = async (url, method, body) => {
       const headers = { accept: "application/json" };
       if (body !== undefined) headers["content-type"] = "application/json";
-      if (url.indexOf("https://carts.target.com/") === 0) headers["x-application-name"] = "web";
-      const res = await fetch(url, { method: method || "GET", credentials: "include", headers, body: body === undefined ? undefined : JSON.stringify(body) });
-      const text = await res.text();
+      if (url.indexOf("https://carts.target.com/") === 0) {
+        headers["x-application-name"] = "web";
+      }
+      const response = await fetch(url, {
+        method: method || "GET",
+        credentials: "include",
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      const text = await response.text();
       let json = null;
-      try { json = text ? JSON.parse(text) : null; } catch { /* block pages are HTML */ }
-      return { status: res.status, json, challenge: json === null && /access to this page has been denied|perimeterx|px-captcha/i.test(text) };
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch {
+        json = null;
+      }
+      return {
+        status: response.status,
+        json,
+        challenge:
+          json === null &&
+          /access to this page has been denied|perimeterx|px-captcha/i.test(text)
+      };
     };
-    const blocked = r => r.challenge || r.status === 435 || r.status === 429 || (r.status === 403 && !r.json);
+    const blocked = result =>
+      result.challenge ||
+      result.status === 435 ||
+      result.status === 429 ||
+      (result.status === 403 && !result.json);
     const siteMessage = json => {
       if (!json || typeof json !== "object") return null;
-      const list = [].concat(json.errors || [], json.alerts || []).map(e => e && (e.message || e.alert_message || e.code || e.alert_code)).filter(m => typeof m === "string");
-      return list.length ? list.join("; ").slice(0, 300) : typeof json.message === "string" ? json.message.slice(0, 300) : null;
+      const messages = []
+        .concat(json.errors || [], json.alerts || [])
+        .map(entry =>
+          entry &&
+          (entry.message ||
+            entry.alert_message ||
+            entry.code ||
+            entry.alert_code)
+        )
+        .filter(message => typeof message === "string");
+      if (messages.length) return messages.join("; ").slice(0, 300);
+      return typeof json.message === "string"
+        ? json.message.slice(0, 300)
+        : null;
     };
-    const CART_FIELDS = "field_groups=CART%2CCART_ITEMS%2CSUMMARY";
-    const line = item => {
-      const f = item.fulfillment || {};
-      const attrs = item.item_attributes || {};
+    const formatHttpError = result => {
+      const message = siteMessage(result.json);
+      return (
+        "Target's cart service answered HTTP " +
+        result.status +
+        (message ? ": " + message : "") +
+        ". Nothing was changed."
+      );
+    };
+    const toLine = item => {
+      const fulfillment = item.fulfillment || {};
+      const attributes = item.item_attributes || {};
       return {
-        cart_item_id: String(item.cart_item_id), tcin: String(item.tcin), title: decode(attrs.description) || null, quantity: item.quantity,
-        unit_price_cents: cents(item.current_price ?? item.unit_price), list_price_cents: cents(item.list_price) || null,
-        fulfillment: { type: f.type || null, ship_method: f.ship_method || null, location_id: f.location_id ? String(f.location_id) : null, location_name: f.location_name || null },
-        availability_status: (item.inventory_info || {}).availability_status || null,
-        max_purchase_quantity: Number.isInteger(attrs.max_purchase_quantity) ? attrs.max_purchase_quantity : null
+        cart_item_id: String(item.cart_item_id),
+        tcin: String(item.tcin),
+        title: decode(attributes.description) || null,
+        quantity: item.quantity,
+        unit_price_cents: cents(item.current_price ?? item.unit_price),
+        list_price_cents: cents(item.list_price) || null,
+        fulfillment: {
+          type: fulfillment.type || null,
+          ship_method: fulfillment.ship_method || null,
+          location_id: fulfillment.location_id
+            ? String(fulfillment.location_id)
+            : null,
+          location_name: fulfillment.location_name || null
+        },
+        availability_status:
+          (item.inventory_info || {}).availability_status || null,
+        max_purchase_quantity: Number.isInteger(attributes.max_purchase_quantity)
+          ? attributes.max_purchase_quantity
+          : null
       };
     };
-    const readCart = async ctx => {
-      const r = await call(CARTS + "cart?cart_type=REGULAR&" + CART_FIELDS + "&key=" + encodeURIComponent(ctx.key));
-      if (blocked(r)) return { error: fail("challenge", CHALLENGE) };
-      // 204 means this session has never had a cart; it reads as an empty cart.
-      if (r.status === 204 || (r.status === 404 && !siteMessage(r.json))) return { cart: { id: null, lines: [], summary: null } };
-      if (r.status !== 200 || !r.json) return { error: fail("site_error", "Target's cart service answered HTTP " + r.status + (siteMessage(r.json) ? ": " + siteMessage(r.json) : "") + ". Nothing was changed.") };
-      return { cart: parseCart(r.json) };
-    };
-    const parseCart = json => ({
-      id: json.cart_id ? String(json.cart_id) : null,
-      lines: (Array.isArray(json.cart_items) ? json.cart_items : []).filter(i => i && i.cart_item_id && i.tcin && Number.isInteger(i.quantity) && i.quantity > 0).map(line),
-      summary: json.summary || null
-    });
-    const units = cart => cart.lines.reduce((sum, l) => sum + l.quantity, 0);
-    if (input !== undefined) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(k => ![].includes(k))) return fail("invalid_input", "This tool takes no input.");
-    }
-    try {
-      const ctx = session(false);
-      if (ctx.error) return ctx.error;
-      const current = await readCart(ctx);
-      if (current.error) return current.error;
-      const summary = current.cart.summary || {};
+    const parseCart = json => {
+      const items = Array.isArray(json.cart_items) ? json.cart_items : [];
       return {
-        status: "ok", session_type: ctx.sessionType, cart_id: current.cart.id, items_quantity: units(current.cart), lines: current.cart.lines,
-        product_total_cents: current.cart.lines.length ? cents(summary.total_product_amount) : 0, estimated_total_cents: current.cart.lines.length ? cents(summary.grand_total) : 0
+        id: json.cart_id ? String(json.cart_id) : null,
+        lines: items
+          .filter(
+            item =>
+              item &&
+              item.cart_item_id &&
+              item.tcin &&
+              Number.isInteger(item.quantity) &&
+              item.quantity > 0
+          )
+          .map(toLine),
+        summary: json.summary || null
+      };
+    };
+    const emptyCart = () => ({ id: null, lines: [], summary: null });
+    const readCart = async context => {
+      const url =
+        CARTS +
+        "cart?cart_type=REGULAR&" +
+        CART_FIELDS +
+        "&key=" +
+        encodeURIComponent(context.key);
+      const result = await call(url);
+      if (blocked(result)) return { error: fail("challenge", CHALLENGE) };
+      if (result.status === 204) return { cart: emptyCart() };
+      if (result.status === 404 && !siteMessage(result.json)) {
+        return { cart: emptyCart() };
+      }
+      if (result.status !== 200 || !result.json) {
+        return {
+          error: fail("site_error", formatHttpError(result))
+        };
+      }
+      return { cart: parseCart(result.json) };
+    };
+    const countUnits = cart =>
+      cart.lines.reduce((sum, line) => sum + line.quantity, 0);
+
+    const inputError = validateInput(input);
+    if (inputError) return inputError;
+
+    try {
+      const context = readSessionContext();
+      if (context.error) return context.error;
+
+      const current = await readCart(context);
+      if (current.error) return current.error;
+
+      const summary = current.cart.summary || {};
+      const hasLines = current.cart.lines.length > 0;
+      return {
+        status: "ok",
+        session_type: context.sessionType,
+        cart_id: current.cart.id,
+        items_quantity: countUnits(current.cart),
+        lines: current.cart.lines,
+        product_total_cents: hasLines ? cents(summary.total_product_amount) : 0,
+        estimated_total_cents: hasLines ? cents(summary.grand_total) : 0
       };
     } catch (error) {
-      return fail("site_error", "Request failed: " + (error && error.message ? error.message : String(error)) + "");
+      return fail(
+        "site_error",
+        "Request failed: " +
+          (error && error.message ? error.message : String(error)) +
+          ""
+      );
     }
   }
 }]

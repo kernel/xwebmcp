@@ -53,9 +53,9 @@ async function checkEntry({
     },
   };
   const [tool] = load({
-    js: async (fn) => {
+    js: async (fn, options) => {
       events.push("inspect");
-      return vm.runInNewContext(`(${fn.toString()})()`, page);
+      return vm.runInNewContext(`(${fn.toString()})(arg)`, { ...page, arg: options?.arg });
     },
     gotoUrl: async (next) => {
       events.push("navigate");
