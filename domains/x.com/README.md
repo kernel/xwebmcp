@@ -2,7 +2,7 @@
 
 | tool | description |
 |------|-------------|
-| draft_post | Previews the text of a post or reply and returns the X page to write it on; it does not fill, save or publish anything. |
-| get_post | Reads one public post by URL: author, text and time, as an anonymous visitor sees it. |
-| get_profile | Reads a public profile by handle: display name, bio and the follower and following counts shown. Needs at least one publicly visible post. |
-| search_posts | Reads up to three public posts from an X search results page that is already open; elsewhere it returns the search URL to open. |
+| draft_post | Opens X's composer in this tab with a post or reply filled in; the user reviews it and presses Post. |
+| get_post | Reads the post open in this tab: author, text and publish time. |
+| get_profile | Reads the profile open in this tab: display name, bio and the follower and following counts shown. |
+| search_posts | Reads the posts loaded on the search results page open in this tab. X shows search only to signed-in accounts. |
