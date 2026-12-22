@@ -5351,6 +5351,74 @@
       "url_patterns_reason": "Narrowed to United's booking checkout (www.united.com/*/book-flight/*), where the travel options step with the insurance question lives."
     },
     {
+      "domain": "x.com",
+      "tool": "draft_post",
+      "file": "domains/x.com/draft_post.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com: it serves the public posts, profiles and search these tools read same-origin, and they refuse other origins; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "verified",
+      "last_verified": "2026-09-30",
+      "notes": "Verified local post/reply preview and manual handoff only; no composer interaction, saved draft or publishing. Live X extension parity unverified. character_count is Unicode code points, not X's weighted length.",
+      "provenance": {
+        "qa_agent": "agt_8e3cd2960b20a49f21ab"
+      }
+    },
+    {
+      "domain": "x.com",
+      "tool": "get_post",
+      "file": "domains/x.com/get_post.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com: it serves the public posts, profiles and search these tools read same-origin, and they refuse other origins; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "verified",
+      "last_verified": "2026-09-30",
+      "notes": "Final-source Kernel public read succeeded from an unrelated starting page; independent fixture/extension QA passed. Anonymous requests, no navigation/scrolling. X terms restrict scraping without written consent; live X extension parity unverified. Media-only posts and text outside the observed shallow post markup return site_changed.",
+      "provenance": {
+        "qa_agent": "agt_8e3cd2960b20a49f21ab"
+      }
+    },
+    {
+      "domain": "x.com",
+      "tool": "get_profile",
+      "file": "domains/x.com/get_profile.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com: it serves the public posts, profiles and search these tools read same-origin, and they refuse other origins; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "verified",
+      "last_verified": "2026-09-30",
+      "notes": "Final-source Kernel public read succeeded from an unrelated starting page; independent fixture/extension QA passed. Anonymous requests, no navigation/scrolling. X terms restrict scraping without written consent; live X extension parity unverified. Profiles without an anonymously visible post are rejected.",
+      "provenance": {
+        "qa_agent": "agt_8e3cd2960b20a49f21ab"
+      }
+    },
+    {
+      "domain": "x.com",
+      "tool": "search_posts",
+      "file": "domains/x.com/search_posts.js",
+      "kind": "page",
+      "namespace": "x.com",
+      "url_patterns": [
+        "https://x.com/*"
+      ],
+      "url_patterns_reason": "Narrowed to x.com: it serves the public posts, profiles and search these tools read same-origin, and they refuse other origins; other x.com hosts are separate products such as help (help.), developer docs (docs.) and business (business.).",
+      "status": "qa_passed",
+      "last_verified": "2026-09-30",
+      "notes": "Independent fixture/extension QA passed; bounded signed-in Kernel success observed by author. Requires matching open results page, max three anonymous public checks, no scrolling/navigation. Live X extension parity unverified. No-results detection supports English pages only. X terms restrict scraping without written consent.",
+      "provenance": {
+        "qa_agent": "agt_8e3cd2960b20a49f21ab"
+      }
+    },
+    {
       "domain": "youtube.com",
       "tool": "get_channel",
       "file": "domains/youtube.com/get_channel.js",
@@ -5467,70 +5535,6 @@
       "notes": "Subscribes the signed-in account to, or unsubscribes it from, the channel whose page is open: one press of Subscribe, or Subscribed, Unsubscribe and YouTube's confirmation for this channel. Reports the state the page shows (persistence_confirmed false); a second call while one is running is busy, and an uncertain attempt blocks further presses for that channel in the document. Independent QA on 2026-10-16 ran it live in a signed-in session on Lofi Girl via /@LofiGirl, /@lofigirl and /channel/<id>: subscribe, no-op, unsubscribe with the confirmation, reload checks, overlapping unsubscribes (busy), wrong channel, wrong page and invalid input, plus signed-out login_required; the account was left as found. The final busy-before-unresolved check order is the reviewer's own fix, checked by fixture. English channel header only.",
       "provenance": {
         "qa_agent": "agt_3f71312cec739d8ec9a3"
-      }
-    },
-    {
-      "domain": "x.com",
-      "tool": "draft_post",
-      "file": "domains/x.com/draft_post.js",
-      "kind": "page",
-      "namespace": "x.com",
-      "url_patterns": [
-        "https://x.com/*"
-      ],
-      "status": "verified",
-      "last_verified": "2026-09-30",
-      "notes": "Verified local post/reply preview and manual handoff only; no composer interaction, saved draft or publishing. Live X extension parity unverified.",
-      "provenance": {
-        "qa_agent": "agt_8e3cd2960b20a49f21ab"
-      }
-    },
-    {
-      "domain": "x.com",
-      "tool": "get_post",
-      "file": "domains/x.com/get_post.js",
-      "kind": "page",
-      "namespace": "x.com",
-      "url_patterns": [
-        "https://x.com/*"
-      ],
-      "status": "verified",
-      "last_verified": "2026-09-30",
-      "notes": "Final-source Kernel public read succeeded from an unrelated starting page; independent fixture/extension QA passed. Anonymous requests, no navigation/scrolling. X terms restrict scraping without written consent; live X extension parity unverified.",
-      "provenance": {
-        "qa_agent": "agt_8e3cd2960b20a49f21ab"
-      }
-    },
-    {
-      "domain": "x.com",
-      "tool": "get_profile",
-      "file": "domains/x.com/get_profile.js",
-      "kind": "page",
-      "namespace": "x.com",
-      "url_patterns": [
-        "https://x.com/*"
-      ],
-      "status": "verified",
-      "last_verified": "2026-09-30",
-      "notes": "Final-source Kernel public read succeeded from an unrelated starting page; independent fixture/extension QA passed. Anonymous requests, no navigation/scrolling. X terms restrict scraping without written consent; live X extension parity unverified.",
-      "provenance": {
-        "qa_agent": "agt_8e3cd2960b20a49f21ab"
-      }
-    },
-    {
-      "domain": "x.com",
-      "tool": "search_posts",
-      "file": "domains/x.com/search_posts.js",
-      "kind": "page",
-      "namespace": "x.com",
-      "url_patterns": [
-        "https://x.com/*"
-      ],
-      "status": "qa_passed",
-      "last_verified": "2026-09-30",
-      "notes": "Independent fixture/extension QA passed; bounded signed-in Kernel success observed by author. Requires matching open results page, max three anonymous public checks, no scrolling/navigation. Live X extension parity unverified.",
-      "provenance": {
-        "qa_agent": "agt_8e3cd2960b20a49f21ab"
       }
     }
   ]
