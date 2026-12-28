@@ -71,6 +71,23 @@
       const stage = submit?.value === "Continue" && username && !password ? "username" :
         submit?.value === "Log in" && username && password ? "password" : null;
       // @xwebmcp-end
+      // @xwebmcp-inline lib/mychart-verification.js
+      const verificationPage = path === "/mychart/authentication/secondaryvalidation" && !signedIn;
+      const requested = Symbol.for("xwebmcp.mychart.emailRequested");
+      const submitted = Symbol.for("xwebmcp.mychart.verificationSubmitted");
+      const emailButton = verificationPage && first("#emailCode");
+      const codeField = verificationPage && first("#twofactorcode");
+      const verifyButton = verificationPage && first("#submitSecondaryValidation");
+      const enabled = node => node && !node.disabled && node.getAttribute("aria-disabled") !== "true";
+      const verificationStep = () => {
+        if (!verificationPage || blocked) return null;
+        if (document[submitted]) return "verification_submitted";
+        if (codeField && verifyButton) return enabled(codeField) && !codeField.readOnly && !codeField.value ? "enter_code" : null;
+        if (document[requested]) return "email_requested";
+        if (enabled(emailButton) && text(emailButton) === "Send to my email") return "request_email";
+        return null;
+      };
+      // @xwebmcp-end
       const pages = {
         "/mychart/home": ["dashboard", "get_dashboard", "main .feedItem:not(.slide)"],
         "/mychart/app/communication-center": ["messages", "list_messages", ".ConversationFolder"],
@@ -86,7 +103,9 @@
         "/mychart/authentication/secondaryvalidation": ["verification"]
       };
       const [page, reader, selector] = pages[path] || ["other"];
-      const ready = !blocked && (reader ? signedIn && !!first(selector) : page === "login" ? !!stage : page === "verification");
+      const loginStep = page === "login" ? stage : verificationStep();
+      const ready = !blocked && (reader ? signedIn && !!first(selector) :
+        page === "login" ? !!stage : ["request_email", "enter_code"].includes(loginStep));
       const context = document.modelContext || navigator.modelContext;
       let registered = null;
       if (context?.getTools) {
@@ -100,8 +119,15 @@
         (page === "conversation" && !blocked && first(".ConversationReply.open .ReplyComposer"));
       if (composing && available("get_message_composer")) next = "Call get_message_composer with {}. Leave consent to the user. Use preview_message for approval before sending.";
       else if (blocked) next = "Resolve the open dialog in the browser first.";
-      else if (page === "verification") next = "Complete verification in the browser. Do not submit the login form again.";
-      else if (page === "login" && stage) {
+      else if (page === "verification") {
+        if (loginStep === "request_email" && available("request_email_code")) {
+          next = "If email verification is authorized, call request_email_code with {} once.";
+        } else if (loginStep === "enter_code" && available("submit_verification_code")) {
+          next = "Call submit_verification_code with the fresh six-digit code as a string. Do not log or display it.";
+        } else if (loginStep === "email_requested" || loginStep === "verification_submitted") {
+          next = "Wait for the page to update. Do not repeat the request or submission.";
+        } else next = "Check the verification page in the browser. Do not resubmit the login form.";
+      } else if (page === "login" && stage) {
         next = `Securely fill the ${stage} field with the vault, then ${available("login") ? "call login" : "use the form"}.`;
       } else if (ready && reader && available(reader)) {
         next = `Call ${reader} with {}.`;
@@ -117,7 +143,7 @@
       }
       return {
         status: "ok", page, signed_in: signedIn ? true : ["login", "verification"].includes(page) ? false : null,
-        blocked, ready, login_step: page === "login" ? stage : null,
+        blocked, ready, login_step: loginStep,
         destinations: signedIn && !blocked && available("navigate_to_page") ? Object.keys(destinations) : [],
         registered_tools: registered, next_step: next
       };

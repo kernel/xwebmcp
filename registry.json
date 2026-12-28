@@ -3787,6 +3787,27 @@
     },
     {
       "domain": "mychart.trihealth.com",
+      "tool": "request_email_code",
+      "file": "domains/mychart.trihealth.com/request_email_code.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation",
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation?*",
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation/",
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation/?*",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation?*",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation/",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation/?*"
+      ],
+      "url_patterns_reason": "Only the MyChart secondary verification route offers this sign-in step.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Request one MyChart verification email at the method picker without choosing SMS or resending. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
       "tool": "schedule_appointment",
       "file": "domains/mychart.trihealth.com/schedule_appointment.js",
       "kind": "page",
@@ -3911,6 +3932,27 @@
       "status": "draft",
       "last_verified": null,
       "notes": "Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "submit_verification_code",
+      "file": "domains/mychart.trihealth.com/submit_verification_code.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation",
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation?*",
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation/",
+        "https://mychart.trihealth.com/MyChart/Authentication/SecondaryValidation/?*",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation?*",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation/",
+        "https://mychart.trihealth.com/mychart/Authentication/SecondaryValidation/?*"
+      ],
+      "url_patterns_reason": "Only the MyChart secondary verification route offers this sign-in step.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Enter a six-digit MyChart verification code and schedule verification once with Remember Me off. Independent QA pending."
     },
     {
       "domain": "myntra.com",

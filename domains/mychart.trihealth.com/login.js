@@ -27,7 +27,7 @@
     ] },
     tool: {
       name: "login",
-      description: "Schedule a single click on the active MyChart login step after secure vault fill. Fill #loginForm #Login first, call login, then check get_page_context before filling #loginForm #Password and calling login again. No credentials in inputs. Never retry an uncertain submission. Complete MFA in the browser.",
+      description: "Schedule a single click on the active MyChart login step after secure vault fill. Fill #loginForm #Login first, call login, then check get_page_context before filling #loginForm #Password and calling login again. No credentials in inputs. Never retry an uncertain submission. Check get_page_context for email verification steps.",
       inputSchema: object({}),
       outputSchema: result({
         status: { const: "scheduled" },

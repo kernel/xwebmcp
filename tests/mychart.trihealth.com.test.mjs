@@ -40,7 +40,7 @@ function page(path, children = {}, signedIn = true) {
 }
 
 test("rejects unexpected inputs, other origins and subframes across the namespace", async () => {
-  assert.equal(tools.length, 31);
+  assert.equal(tools.length, 33);
   for (const { tool } of tools) {
     const p = page("Home");
     assert.equal((await p.call(tool, { url: "https://example.org" })).error_kind, "invalid_input");
@@ -53,7 +53,7 @@ test("rejects unexpected inputs, other origins and subframes across the namespac
   }
 });
 
-test("only advances a prefilled login step; leaves verification to the user", async () => {
+test("only advances a prefilled login step; stops at verification", async () => {
   const submit = Object.assign(node(), { value: "Continue", form: { method: "post", action: origin } });
   const username = node();
   const password = Object.assign(node(), { hidden: true });
@@ -82,6 +82,89 @@ test("only advances a prefilled login step; leaves verification to the user", as
   assert.equal((await p.call("login")).error_kind, "wrong_page");
   assert.equal((await p.call("list_messages")).error_kind, "sign_in_required");
   assert.equal(p.queue.length, 0);
+});
+
+function verification() {
+  const p = page("Authentication/SecondaryValidation", {}, false);
+  p.env.Event = Event;
+  const form = Object.assign(new EventTarget(), {
+    id: "two-factor-wrapper-form", action: p.location.href, hasAttribute: () => false
+  });
+  const verify = Object.assign(node(), { form, disabled: true, hasAttribute: () => false });
+  const remember = Object.assign(node(), { form, type: "checkbox", checked: true });
+  remember.click = () => { remember.checked = !remember.checked; };
+  const field = Object.assign(node(), { form, value: "", focus() {}, dispatchEvent(event) {
+    if (event.type === "input") verify.disabled = false;
+  } });
+  Object.assign(p.children, { "#twofactorcode": field, "#rememberMe": remember, "#submitSecondaryValidation": verify });
+  return { ...p, verify, remember, field, form };
+}
+
+test("verification requests only email, once, while the picker is available", async () => {
+  const email = node("Send to my email");
+  const sms = node("Text to my phone");
+  const p = page("Authentication/SecondaryValidation", { "#emailCode": email, "#textCode": sms }, false);
+  const state = await p.call("get_page_context");
+  assert.equal(state.login_step, "request_email");
+  assert.match(state.next_step, /request_email_code/);
+  assert.equal((await p.call("request_email_code")).status, "scheduled");
+  assert.equal((await p.call("get_page_context")).login_step, "email_requested");
+  assert.equal((await p.call("request_email_code")).error_kind, "not_ready");
+  assert.equal(email.clicks, 0);
+  p.queue.shift()();
+  assert.equal(email.clicks, 1);
+  assert.equal(sms.clicks, 0);
+  assert.equal(p.queue.length, 0);
+});
+
+test("verification preserves leading zeroes, disables trust and never echoes or submits twice", async () => {
+  const p = verification();
+  const input = { code: "0".repeat(6) };
+  assert.equal((await p.call("get_page_context")).login_step, "enter_code");
+  assert.equal((await p.call("request_email_code")).error_kind, "not_ready");
+  const action = await p.call("submit_verification_code", input);
+  assert.equal(action.status, "scheduled");
+  assert.equal(p.field.value, input.code);
+  assert.equal(p.remember.checked, false);
+  const state = await p.call("get_page_context");
+  assert.equal(state.login_step, "verification_submitted");
+  assert.ok(!JSON.stringify([action, state]).includes(input.code));
+  assert.equal((await p.call("submit_verification_code", input)).status, "error");
+  assert.equal(p.verify.clicks, 0);
+  p.queue.shift()();
+  assert.equal(p.verify.clicks, 1);
+  const submit = new Event("submit", { cancelable: true });
+  p.form.dispatchEvent(submit);
+  assert.equal(submit.defaultPrevented, true);
+  assert.equal(p.queue.length, 0);
+});
+
+test("verification rejects malformed codes and unsafe or changed forms", async () => {
+  const p = verification();
+  for (const code of [null, 123, "", "a".repeat(6), "0".repeat(5), "0".repeat(7)]) {
+    assert.equal((await p.call("submit_verification_code", { code })).error_kind, "invalid_input");
+  }
+  assert.equal(p.remember.checked, true);
+  assert.equal(p.field.value, "");
+  const input = { code: "0".repeat(6) };
+  for (const change of [
+    v => { v.form.action = "https://example.org"; },
+    v => { v.form.hasAttribute = key => key === "method"; },
+    v => { v.verify.hasAttribute = key => key === "formaction"; },
+    v => { v.verify.isConnected = false; },
+    v => { v.remember.checked = true; v.remember.disabled = true; },
+    v => { v.field.value = "edited"; }
+  ]) {
+    for (const deferred of [false, true]) {
+      const v = verification();
+      if (deferred) assert.equal((await v.call("submit_verification_code", input)).status, "scheduled");
+      change(v);
+      if (deferred) v.queue.shift()();
+      else assert.equal((await v.call("submit_verification_code", input)).status, "error");
+      assert.equal(v.verify.clicks, 0);
+      assert.equal(v.queue.length, 0);
+    }
+  }
 });
 
 test("dashboard reads do not navigate; allowlisted navigation is deferred and blocked by dialogs", async () => {
@@ -429,6 +512,7 @@ test("discovery scopes tools to actual routes, not neighboring pages or query st
   const visible = path => tools.filter(entry => sandbox.xw.urlPattern.matchesAny(origin + path, entry.url_patterns))
     .map(entry => entry.tool).filter(name => !["get_page_context", "navigate_to_page"].includes(name));
   const routes = {
+    "Authentication/SecondaryValidation": ["request_email_code", "submit_verification_code"],
     "Authentication/Login": ["login"], Home: ["get_dashboard"],
     Visits: ["get_appointment_details", "list_appointments"], "app/visits/past-details": ["get_visit_summary"],
     "Clinical/Medications": ["list_medications"], "Billing/Summary": ["get_billing_summary"],
@@ -443,6 +527,7 @@ test("discovery scopes tools to actual routes, not neighboring pages or query st
     }
   }
   assert.deepEqual(visible("/mychart/Authentication/Login"), ["login"]);
+  assert.deepEqual(visible("/mychart/Authentication/SecondaryValidation?x=example"), ["request_email_code", "submit_verification_code"]);
   assert.deepEqual(visible("/MyChart/SchedulingOther?return=/MyChart/Scheduling"), []);
   assert.deepEqual(tools.filter(t => t.url_patterns.includes(origin + "/*")).map(t => t.tool), ["get_page_context", "navigate_to_page"]);
 });
