@@ -1915,6 +1915,176 @@
       }
     },
     {
+      "domain": "fidelity.com",
+      "tool": "get_account_summary",
+      "file": "domains/fidelity.com/get_account_summary.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "get_activity_details",
+      "file": "domains/fidelity.com/get_activity_details.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "get_balances",
+      "file": "domains/fidelity.com/get_balances.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "get_page_context",
+      "file": "domains/fidelity.com/get_page_context.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/prgw/digital/*",
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Limit registration to the retail sign-in and portfolio app, excluding other Fidelity products."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "list_accounts",
+      "file": "domains/fidelity.com/list_accounts.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "list_activity",
+      "file": "domains/fidelity.com/list_activity.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Reads History, not pending order or transfer panels. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "list_positions",
+      "file": "domains/fidelity.com/list_positions.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "login",
+      "file": "domains/fidelity.com/login.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/prgw/digital/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Requires a securely prefilled form. Submission is not confirmation. Authenticator entry is manual; independent QA pending.",
+      "url_patterns_reason": "Limit registration to the retail sign-in and portfolio app, excluding other Fidelity products."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "navigate_to_page",
+      "file": "domains/fidelity.com/navigate_to_page.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/prgw/digital/*",
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Limit registration to the retail sign-in and portfolio app, excluding other Fidelity products."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "open_activity_details",
+      "file": "domains/fidelity.com/open_activity_details.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "set_activity_filters",
+      "file": "domains/fidelity.com/set_activity_filters.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "show_more_activity",
+      "file": "domains/fidelity.com/show_more_activity.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/ftgw/digital/portfolio/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Retail portfolio only. Independent QA pending.",
+      "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
       "domain": "flyfrontier.com",
       "tool": "login",
       "file": "domains/flyfrontier.com/login.js",
