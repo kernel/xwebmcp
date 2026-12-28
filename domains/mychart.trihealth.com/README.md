@@ -19,4 +19,6 @@
 | `navigate_to_page` | Schedule navigation in a signed-in tab to dashboard, messages, appointments, test_results, medications or billing. |
 | `open_message` | Schedule opening one conversation from list_messages on the current page. |
 | `open_test_result` | Schedule opening one test result from list_test_results on the current page. |
+| `preview_message` | Review a completed plain-text reply or routed customer service message before sending. |
+| `send_message` | Schedule one press of Send for the exact plain-text message or reply approved by the user after preview_message. |
 | `start_message` | Open the new-message menu from Messages or the reply editor on the current conversation without entering text or sending. |

@@ -105,6 +105,16 @@
       // @xwebmcp-end
       const choice = choices.find(item => item.option_ref === input.option_ref);
       if (!choice) return fail("stale_reference", "Check get_message_composer for choices on this step. Do not accept terms on the user's behalf.");
+      const routeKey = Symbol.for("xwebmcp.mychart.serviceRoute");
+      delete panel[routeKey];
+      if (title === "Customer service question") {
+        return advance(choice.button, () => {
+          const body = first(".MessageComposer .MessageBodyInput textarea", panel);
+          if (!body || text(panel, ".titleBar .title") !== choice.label) return false;
+          panel[routeKey] = { body, label: choice.label };
+          return true;
+        });
+      }
       return advance(choice.button, () => !choice.button.isConnected || !visible(choice.button) || text(panel, ".titleBar .title") !== title);
     }
   }];

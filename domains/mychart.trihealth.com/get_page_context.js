@@ -95,7 +95,7 @@
       let next = "Wait for the page to load or inspect the current page.";
       const composing = (page === "messages" && first('.Drawer.expanded[role="dialog"]')) ||
         (page === "conversation" && !blocked && first(".ConversationReply.open .ReplyComposer"));
-      if (composing && available("get_message_composer")) next = "Call get_message_composer with {}. Leave consent and final Send to the user.";
+      if (composing && available("get_message_composer")) next = "Call get_message_composer with {}. Leave consent to the user. Use preview_message for approval before sending.";
       else if (blocked) next = "Resolve the open dialog in the browser first.";
       else if (page === "verification") next = "Complete verification in the browser. Do not submit the login form again.";
       else if (page === "login" && stage) {

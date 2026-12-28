@@ -105,7 +105,7 @@
       }
       await new Promise(resolve => setTimeout(resolve, 100));
       if (editorContext() !== context || fields.some(([field, value]) => !field.isConnected || field.value !== value)) return changed();
-      return { status: "ok", mode, next_step: "Text filled, not sent. Check get_message_composer and have the user review and send in MyChart." };
+      return { status: "ok", mode, next_step: "Text filled, not sent. Use preview_message and get explicit approval before calling send_message." };
     }
   }];
 })()

@@ -3437,6 +3437,34 @@
     },
     {
       "domain": "mychart.trihealth.com",
+      "tool": "preview_message",
+      "file": "domains/mychart.trihealth.com/preview_message.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Synthetic QA only. Replies require an open conversation. New messages require the selected customer service topic to match the editor. No acceptance of terms."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "send_message",
+      "file": "domains/mychart.trihealth.com/send_message.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Consequential. One deferred click only after explicit approval of a matching preview. Delivery remains unconfirmed until verified in the thread. Synthetic QA only; no live send."
+    },
+    {
+      "domain": "mychart.trihealth.com",
       "tool": "start_message",
       "file": "domains/mychart.trihealth.com/start_message.js",
       "kind": "page",

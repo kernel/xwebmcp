@@ -40,7 +40,7 @@ function page(path, children = {}, signedIn = true) {
 }
 
 test("rejects unexpected inputs, other origins and subframes across the namespace", async () => {
-  assert.equal(tools.length, 18);
+  assert.equal(tools.length, 20);
   for (const { tool } of tools) {
     const p = page("Home");
     assert.equal((await p.call(tool, { url: "https://example.org" })).error_kind, "invalid_input");
@@ -269,7 +269,7 @@ function composer(reply = false) {
     p.children[dialogSelector] = panel;
     p.children[drawerSelector] = panel;
   }
-  return { ...p, body, subject, target, send };
+  return { ...p, body, subject, target, send, panel, editor };
 }
 
 test("fills a new message once and returns a preview without pressing Send", async () => {
@@ -334,4 +334,91 @@ test("a form changing during input stops the fill and consumes the reference", a
   assert.equal((await p.call("draft_message", draft)).error_kind, "not_ready");
   assert.equal(p.body.value, "Restored draft");
   assert.equal(p.send.clicks, 0);
+});
+
+async function readyReply() {
+  const p = composer(true);
+  p.location.search = "?id=example";
+  p.children[".ConversationMessages .Message"] = [node("First message")];
+  await p.call("start_message", { mode: "reply" });
+  p.body.value = "Sample reply";
+  p.env.setTimeout = fn => p.queue.push(fn);
+  return p;
+}
+
+test("sending a reply requires an explicit confirmation of the latest preview and consumes it before clicking", async () => {
+  const p = await readyReply();
+  const old = await p.call("preview_message");
+  const review = await p.call("preview_message");
+  assert.equal(review.target, "Example team");
+  assert.equal(review.subject, "Existing topic");
+  assert.equal(review.body, "Sample reply");
+  const args = { review_ref: review.review_ref, confirm_send: true };
+  for (const invalid of [{ review_ref: args.review_ref }, { ...args, confirm_send: false },
+    { ...args, confirm_send: "true" }, { ...args, body: "Different" }]) {
+    assert.equal((await p.call("send_message", invalid)).error_kind, "invalid_input");
+  }
+  assert.equal((await p.call("send_message", { ...args, review_ref: old.review_ref })).error_kind, "stale_reference");
+  assert.equal(p.queue.length, 0);
+  const result = await p.call("send_message", args);
+  assert.equal(result.status, "scheduled");
+  assert.equal(result.outcome, "unknown");
+  assert.equal((await p.call("send_message", args)).error_kind, "stale_reference");
+  assert.equal((await p.call("preview_message")).error_kind, "not_ready");
+  assert.equal(p.queue.length, 1);
+  assert.equal(p.send.clicks, 0);
+  p.queue.shift()();
+  assert.equal(p.send.clicks, 1);
+});
+
+test("changed content, routing, conversation or controls invalidate a send, even in the deferred click", async () => {
+  for (const change of [
+    p => { p.body.value = "Edited"; },
+    p => { p.editor.children[".MessageBodyInput textarea"] = new Field(); },
+    p => { p.target.innerText = "Different team"; },
+    p => { p.location.search = "?id=different"; },
+    p => { p.children[".ConversationHeader .subject"].innerText = "Updated"; },
+    p => { p.children[".ConversationMessages .Message"].push(node("New message")); },
+    p => { p.editor.children[".ComposeDisclaimer"] = node("Updated notice"); },
+    p => { p.editor.children['input[type="file"]'] = { files: [{}] }; },
+    p => { p.send.getAttribute = () => "true"; },
+    p => { p.editor.children[".Actions button.sendMsg"] = node("Send"); },
+    p => { p.children[dialogSelector] = node("Terms"); },
+    p => { p.env.Date = { now: () => Date.now() + 301000 }; }
+  ]) {
+    for (const deferred of [false, true]) {
+      const p = await readyReply();
+      const { review_ref } = await p.call("preview_message");
+      const args = { review_ref, confirm_send: true };
+      if (deferred) assert.equal((await p.call("send_message", args)).status, "scheduled");
+      change(p);
+      if (deferred) p.queue.shift()();
+      else assert.equal((await p.call("send_message", args)).status, "error");
+      assert.equal(p.queue.length, 0);
+      assert.equal(p.send.clicks, 0);
+    }
+  }
+});
+
+test("a new message needs a selected service topic, not just an editor with a plausible heading", async () => {
+  const p = composer();
+  p.body.value = "Example";
+  p.subject.value = "Subject";
+  assert.equal((await p.call("preview_message")).error_kind, "not_ready");
+  delete p.panel.children[".MessageComposer"];
+  p.target.innerText = "Customer service question";
+  const button = node("Website Issues", { ".displayName": node("Website Issues") });
+  p.panel.children[optionSelector] = button;
+  button.click = () => {
+    p.target.innerText = "Website Issues";
+    p.panel.children[".MessageComposer"] = p.editor;
+    p.panel.children[".MessageComposer .MessageBodyInput textarea"] = p.body;
+  };
+  const [option] = (await p.call("get_message_composer")).options;
+  assert.equal((await p.call("choose_message_topic", { option_ref: option.option_ref })).status, "ok");
+  const preview = await p.call("preview_message");
+  assert.equal(preview.mode, "new");
+  assert.equal(preview.target, "Website Issues");
+  assert.equal((await p.call("send_message", { review_ref: preview.review_ref, confirm_send: true })).status, "scheduled");
+  assert.equal(p.send.clicks, 1);
 });

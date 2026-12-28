@@ -18,7 +18,7 @@
     match: { url_patterns: ["https://mychart.trihealth.com/*"] },
     tool: {
       name: "get_message_composer",
-      description: "Inspect the current MyChart topic menu, consent step or open new-message or reply editor without changing it. Use a listed option_ref with choose_message_topic. A draft_ref is for filling a blank editor only. For replies target lists the displayed conversation participants; for new messages it is the window heading, not a verified delivery address. Review routing, any terms and final text in MyChart before manually sending.",
+      description: "Inspect the current MyChart topic menu, consent step or open new-message or reply editor without changing it. Use a listed option_ref with choose_message_topic. A draft_ref is for filling a blank editor only. For replies target lists the displayed conversation participants; for new messages it is the window heading, not a verified delivery address. Use preview_message before requesting approval to send.",
       inputSchema: object({}),
       outputSchema: result({
         status: { const: "ok" },
@@ -140,7 +140,7 @@
         body: body.value, notice: text(editor, ".ComposeDisclaimer"), draft_ref: drafts.get(body)?.ref ?? null,
         send_enabled: !!send && !send.disabled && send.getAttribute("aria-disabled") !== "true",
         next_step: blank ? "Use draft_message with draft_ref, body and subject (empty for a reply)." :
-          "Review the destination, text and any attachments in MyChart. Only the user should press Send."
+          "Call preview_message to check send eligibility and review the exact content before asking for approval."
       };
     }
   }];
