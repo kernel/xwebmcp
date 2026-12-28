@@ -26,6 +26,7 @@
 | `preview_appointment` | Read the selected appointment, including displayed cost, timing, hold notice, comments and visible instructions. |
 | `preview_message` | Review a completed plain-text reply or routed customer service message before sending. |
 | `release_slot` | Use Edit time selection to leave an unsubmitted review and return to availability. |
+| `request_email_code` | Request one MyChart verification email at the method picker without choosing SMS or resending. |
 | `schedule_appointment` | Schedule one press of Schedule it for an explicitly approved preview_appointment. |
 | `select_scheduling_option` | Choose one provider, visit type or location from the current get_scheduling_context step. |
 | `select_slot` | Select a current list_available_slots reference once to reach review. |
@@ -33,3 +34,4 @@
 | `set_appointment_comments` | Fill the blank required visit comment on the current review page. |
 | `set_availability_filters` | Change exactly one time search filter. |
 | `start_message` | Open the new-message menu from Messages or the reply editor on the current conversation without entering text or sending. |
+| `submit_verification_code` | Enter a six-digit MyChart verification code and schedule verification once with Remember Me off. |
