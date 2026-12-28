@@ -1915,6 +1915,121 @@
       }
     },
     {
+      "domain": "fandango.com",
+      "tool": "get_movie",
+      "file": "domains/fandango.com/get_movie.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "verified",
+      "last_verified": "2026-10-26",
+      "notes": "Final-source independent QA passed; live Kernel and extension invocations from public HOME succeeded on 2026-09-30. Public movie overview, bounded cast and scores; no media playback or account access. Independent QA 2026-10-26 in a plain Kernel browser started on /gift-cards: a movie id from search returned title, runtime, rating and cast; an unknown id returned not_found and a malformed id was rejected before any request.",
+      "provenance": {
+        "qa_agent": "agt_ea022951bd81089d9b39"
+      },
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
+      "domain": "fandango.com",
+      "tool": "get_movie_showtimes",
+      "file": "domains/fandango.com/get_movie_showtimes.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Nearby screenings on one showing day. Theater pagination, unreadable records, sold-out status, incomplete display times, calendar failures, date matching and ticket-preview inputs await live verification.",
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
+      "domain": "fandango.com",
+      "tool": "get_theater_showtimes",
+      "file": "domains/fandango.com/get_theater_showtimes.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "One theater's showtimes, paged by movie. Movie links, theater identity, sold-out status, incomplete display times, unreadable movie records, calendar failures, pagination and ticket-preview inputs await live verification.",
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
+      "domain": "fandango.com",
+      "tool": "get_ticket_offers",
+      "file": "domains/fandango.com/get_ticket_offers.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Reserved-seat preview with prices and fees. Occupied seats can omit their area. Scalar theater and movie ids and the full trimmed screening format must match before reading the seat map. These changes await live verification.",
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
+      "domain": "fandango.com",
+      "tool": "list_movies",
+      "file": "domains/fandango.com/list_movies.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Back to draft after validating movie id digits before constructing the URL suffix RegExp so malformed ids with regex metacharacters fail closed as site_changed instead of throwing SyntaxError. Needs fresh independent QA.",
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
+      "domain": "fandango.com",
+      "tool": "prepare_ticket_plan",
+      "file": "domains/fandango.com/prepare_ticket_plan.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Uncommitted ticket and seat proposals for one reserved screening. Scalar theater and movie ids and the full trimmed format must match before preparing a plan. Occupied seats may omit their area. These changes await live verification.",
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
+      "domain": "fandango.com",
+      "tool": "search",
+      "file": "domains/fandango.com/search.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Header suggestions for movies, theaters, locations and people. The revised handling of cancellation during a response read awaits live verification.",
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
+      "domain": "fandango.com",
+      "tool": "search_theaters",
+      "file": "domains/fandango.com/search_theaters.js",
+      "kind": "page",
+      "namespace": "fandango.com",
+      "url_patterns": [
+        "https://www.fandango.com/*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Nearby theaters by US ZIP or city and state. Some city spellings require a ZIP instead. Venue link matching, omitted venues, output limits and cancellation await live verification.",
+      "url_patterns_reason": "Narrowed to www.fandango.com, the public movie-ticket product and its /napi endpoints: athome, store and redeem hosts are unrelated streaming and retail products, and tickets.fandango.com is the transaction host these tools stop before entering."
+    },
+    {
       "domain": "flyfrontier.com",
       "tool": "login",
       "file": "domains/flyfrontier.com/login.js",
