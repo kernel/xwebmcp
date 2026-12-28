@@ -3198,6 +3198,202 @@
       }
     },
     {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_appointment_details",
+      "file": "domains/mychart.trihealth.com/get_appointment_details.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Inline visit card details only. Does not open after-visit summaries. Upcoming visit cards not live verified."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_billing_summary",
+      "file": "domains/mychart.trihealth.com/get_billing_summary.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_dashboard",
+      "file": "domains/mychart.trihealth.com/get_dashboard.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_message_thread",
+      "file": "domains/mychart.trihealth.com/get_message_thread.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered messages only. Attachment labels are best effort; attachment and older-message cases not live verified."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_page_context",
+      "file": "domains/mychart.trihealth.com/get_page_context.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_test_result",
+      "file": "domains/mychart.trihealth.com/get_test_result.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "list_appointments",
+      "file": "domains/mychart.trihealth.com/list_appointments.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Visible cards only. Upcoming card variants and older visits beyond the loaded page need additional QA."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "list_medications",
+      "file": "domains/mychart.trihealth.com/list_medications.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "list_messages",
+      "file": "domains/mychart.trihealth.com/list_messages.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "list_test_results",
+      "file": "domains/mychart.trihealth.com/list_test_results.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "login",
+      "file": "domains/mychart.trihealth.com/login.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Advances the current prefilled form step only. Authentication and human verification are not confirmed by the acknowledgment."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "navigate_to_page",
+      "file": "domains/mychart.trihealth.com/navigate_to_page.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "open_message",
+      "file": "domains/mychart.trihealth.com/open_message.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Current document only. Opening a detail may change its read status. Navigation is unconfirmed."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "open_test_result",
+      "file": "domains/mychart.trihealth.com/open_test_result.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Current document only. Opening a detail may change its read status. Navigation is unconfirmed."
+    },
+    {
       "domain": "myntra.com",
       "tool": "add_to_cart",
       "file": "domains/myntra.com/add_to_cart.js",
