@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/Billing/Summary",
+      "https://mychart.trihealth.com/MyChart/Billing/Summary?*",
+      "https://mychart.trihealth.com/MyChart/Billing/Summary/",
+      "https://mychart.trihealth.com/MyChart/Billing/Summary/?*"
+    ] },
     tool: {
       name: "get_billing_summary",
       description: "Read visible billing card labels and amounts due as displayed, without opening account details or payment flows.",

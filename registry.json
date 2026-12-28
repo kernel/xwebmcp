@@ -3374,9 +3374,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Allowlisted medical and customer service menus only. Medical consent and subsequent routing are manual."
@@ -3388,9 +3391,16 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Text entry can trigger site autosave. No Send, consent, attachments or overwrite. Synthetic fill tests only; live submission not tested."
@@ -3402,9 +3412,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/Visits",
+        "https://mychart.trihealth.com/MyChart/Visits?*",
+        "https://mychart.trihealth.com/MyChart/Visits/",
+        "https://mychart.trihealth.com/MyChart/Visits/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Inline visit card details only. Does not open after-visit summaries. Upcoming visit cards not live verified."
@@ -3416,9 +3429,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/Billing/Summary",
+        "https://mychart.trihealth.com/MyChart/Billing/Summary?*",
+        "https://mychart.trihealth.com/MyChart/Billing/Summary/",
+        "https://mychart.trihealth.com/MyChart/Billing/Summary/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered page only. Independent QA pending."
@@ -3430,9 +3446,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/Home",
+        "https://mychart.trihealth.com/MyChart/Home?*",
+        "https://mychart.trihealth.com/MyChart/Home/",
+        "https://mychart.trihealth.com/MyChart/Home/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered page only. Independent QA pending."
@@ -3444,9 +3463,16 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Shows only supported message topics and current editor fields. Does not accept terms or inspect attachments. Independent QA pending."
@@ -3458,9 +3484,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered messages only. Attachment labels are best effort; attachment and older-message cases not live verified."
@@ -3481,17 +3510,54 @@
     },
     {
       "domain": "mychart.trihealth.com",
+      "tool": "get_scheduling_context",
+      "file": "domains/mychart.trihealth.com/get_scheduling_context.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Direct scheduling wizard only. Additional questions and consent require the browser."
+    },
+    {
+      "domain": "mychart.trihealth.com",
       "tool": "get_test_result",
       "file": "domains/mychart.trihealth.com/get_test_result.js",
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/test-results/details",
+        "https://mychart.trihealth.com/MyChart/app/test-results/details?*",
+        "https://mychart.trihealth.com/MyChart/app/test-results/details/",
+        "https://mychart.trihealth.com/MyChart/app/test-results/details/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_visit_summary",
+      "file": "domains/mychart.trihealth.com/get_visit_summary.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/app/visits/past-details",
+        "https://mychart.trihealth.com/MyChart/app/visits/past-details?*",
+        "https://mychart.trihealth.com/MyChart/app/visits/past-details/",
+        "https://mychart.trihealth.com/MyChart/app/visits/past-details/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "After Visit Summary only. A generic visit type is not evidence of a specific visit reason."
     },
     {
       "domain": "mychart.trihealth.com",
@@ -3500,12 +3566,32 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/Visits",
+        "https://mychart.trihealth.com/MyChart/Visits?*",
+        "https://mychart.trihealth.com/MyChart/Visits/",
+        "https://mychart.trihealth.com/MyChart/Visits/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Visible cards only. Upcoming card variants and older visits beyond the loaded page need additional QA."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "list_available_slots",
+      "file": "domains/mychart.trihealth.com/list_available_slots.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Independent QA pending."
     },
     {
       "domain": "mychart.trihealth.com",
@@ -3514,9 +3600,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/Clinical/Medications",
+        "https://mychart.trihealth.com/MyChart/Clinical/Medications?*",
+        "https://mychart.trihealth.com/MyChart/Clinical/Medications/",
+        "https://mychart.trihealth.com/MyChart/Clinical/Medications/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered page only. Independent QA pending."
@@ -3528,9 +3617,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered page only. Independent QA pending."
@@ -3542,12 +3634,32 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/test-results",
+        "https://mychart.trihealth.com/MyChart/app/test-results?*",
+        "https://mychart.trihealth.com/MyChart/app/test-results/",
+        "https://mychart.trihealth.com/MyChart/app/test-results/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "load_more_slots",
+      "file": "domains/mychart.trihealth.com/load_more_slots.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Independent QA pending."
     },
     {
       "domain": "mychart.trihealth.com",
@@ -3556,9 +3668,16 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/Authentication/Login",
+        "https://mychart.trihealth.com/MyChart/Authentication/Login?*",
+        "https://mychart.trihealth.com/MyChart/Authentication/Login/",
+        "https://mychart.trihealth.com/MyChart/Authentication/Login/?*",
+        "https://mychart.trihealth.com/mychart/Authentication/Login",
+        "https://mychart.trihealth.com/mychart/Authentication/Login?*",
+        "https://mychart.trihealth.com/mychart/Authentication/Login/",
+        "https://mychart.trihealth.com/mychart/Authentication/Login/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Advances the current prefilled form step only. Authentication and human verification are not confirmed by the acknowledgment."
@@ -3584,9 +3703,12 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Current document only. Opening a detail may change its read status. Navigation is unconfirmed."
@@ -3598,12 +3720,32 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/test-results",
+        "https://mychart.trihealth.com/MyChart/app/test-results?*",
+        "https://mychart.trihealth.com/MyChart/app/test-results/",
+        "https://mychart.trihealth.com/MyChart/app/test-results/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Current document only. Opening a detail may change its read status. Navigation is unconfirmed."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "preview_appointment",
+      "file": "domains/mychart.trihealth.com/preview_appointment.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Direct scheduling review only. Quotes the displayed estimate, not insurance eligibility. References expire at most five minutes after selecting a time."
     },
     {
       "domain": "mychart.trihealth.com",
@@ -3612,12 +3754,87 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Synthetic QA only. Replies require an open conversation. New messages require the selected customer service topic to match the editor. No acceptance of terms."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "release_slot",
+      "file": "domains/mychart.trihealth.com/release_slot.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "schedule_appointment",
+      "file": "domains/mychart.trihealth.com/schedule_appointment.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Consequential. One deferred click for an approved unchanged direct booking only. Synthetic submission tests only; no live booking. Verify the result in Visits."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "select_scheduling_option",
+      "file": "domains/mychart.trihealth.com/select_scheduling_option.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "select_slot",
+      "file": "domains/mychart.trihealth.com/select_slot.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Selecting a time may hold it temporarily. Separate submission required."
     },
     {
       "domain": "mychart.trihealth.com",
@@ -3626,12 +3843,53 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Consequential. One deferred click only after explicit approval of a matching preview. Delivery remains unconfirmed until verified in the thread. Synthetic QA only; no live send."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "set_appointment_comments",
+      "file": "domains/mychart.trihealth.com/set_appointment_comments.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "set_availability_filters",
+      "file": "domains/mychart.trihealth.com/set_availability_filters.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/MyChart/Scheduling",
+        "https://mychart.trihealth.com/MyChart/Scheduling?*",
+        "https://mychart.trihealth.com/MyChart/Scheduling/",
+        "https://mychart.trihealth.com/MyChart/Scheduling/?*"
+      ],
+      "url_patterns_reason": "Limit discovery to the MyChart scheduling wizard.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "One displayed filter per call. Times load asynchronously; check returned dates, providers and locations. No implicit team expansion."
     },
     {
       "domain": "mychart.trihealth.com",
@@ -3640,9 +3898,16 @@
       "kind": "page",
       "namespace": "mychart.trihealth.com",
       "url_patterns": [
-        "https://mychart.trihealth.com/*"
+        "https://mychart.trihealth.com/MyChart/app/communication-center",
+        "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+        "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
       ],
-      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "url_patterns_reason": "Limit discovery to the MyChart pages that support this action.",
       "status": "draft",
       "last_verified": null,
       "notes": "Independent QA pending."

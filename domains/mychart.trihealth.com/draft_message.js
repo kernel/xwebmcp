@@ -15,7 +15,16 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center",
+      "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
+    ] },
     tool: {
       name: "draft_message",
       description: "Fill a blank plain-text message or reply in the current MyChart editor for manual review, never press Send. The site may autosave. Use draft_ref from get_message_composer after checking the target. Provide a single-line subject for a new message or an empty string for a reply. Does not overwrite a draft, upload files or confirm persistence.",

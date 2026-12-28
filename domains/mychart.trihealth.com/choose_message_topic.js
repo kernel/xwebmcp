@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center",
+      "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/?*"
+    ] },
     tool: {
       name: "choose_message_topic",
       description: "Choose one supported messaging topic from get_message_composer in the open new-message window. Cannot accept terms, schedule appointments, start an e-visit or send. Inspect the next step before continuing.",

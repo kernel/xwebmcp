@@ -15,7 +15,16 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/Authentication/Login",
+      "https://mychart.trihealth.com/MyChart/Authentication/Login?*",
+      "https://mychart.trihealth.com/MyChart/Authentication/Login/",
+      "https://mychart.trihealth.com/MyChart/Authentication/Login/?*",
+      "https://mychart.trihealth.com/mychart/Authentication/Login",
+      "https://mychart.trihealth.com/mychart/Authentication/Login?*",
+      "https://mychart.trihealth.com/mychart/Authentication/Login/",
+      "https://mychart.trihealth.com/mychart/Authentication/Login/?*"
+    ] },
     tool: {
       name: "login",
       description: "Schedule a single click on the active MyChart login step after secure vault fill. Fill #loginForm #Login first, call login, then check get_page_context before filling #loginForm #Password and calling login again. No credentials in inputs. Never retry an uncertain submission. Complete MFA in the browser.",

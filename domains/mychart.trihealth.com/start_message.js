@@ -15,7 +15,16 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center",
+      "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
+    ] },
     tool: {
       name: "start_message",
       description: "Open the new-message menu from Messages or the reply editor on the current conversation without entering text or sending. For reply, first read get_message_thread and confirm the intended thread. Call get_message_composer to inspect the next step.",

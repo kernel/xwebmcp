@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/test-results",
+      "https://mychart.trihealth.com/MyChart/app/test-results?*",
+      "https://mychart.trihealth.com/MyChart/app/test-results/",
+      "https://mychart.trihealth.com/MyChart/app/test-results/?*"
+    ] },
     tool: {
       name: "open_test_result",
       description: "Schedule opening one test result from list_test_results on the current page. May mark it read. Rediscover tools after navigation and call get_page_context to confirm arrival. Then call get_test_result.",
