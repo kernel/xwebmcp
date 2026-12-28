@@ -93,11 +93,22 @@
       }
       const available = name => !registered || registered.includes(name);
       let next = "Wait for the page to load or inspect the current page.";
-      if (blocked) next = "Resolve the open dialog in the browser first.";
+      const composing = (page === "messages" && first('.Drawer.expanded[role="dialog"]')) ||
+        (page === "conversation" && !blocked && first(".ConversationReply.open .ReplyComposer"));
+      if (composing && available("get_message_composer")) next = "Call get_message_composer with {}. Leave consent and final Send to the user.";
+      else if (blocked) next = "Resolve the open dialog in the browser first.";
       else if (page === "verification") next = "Complete verification in the browser. Do not submit the login form again.";
       else if (page === "login" && stage) {
         next = `Securely fill the ${stage} field with the vault, then ${available("login") ? "call login" : "use the form"}.`;
-      } else if (ready && reader && available(reader)) next = `Call ${reader} with {}.`;
+      } else if (ready && reader && available(reader)) {
+        next = `Call ${reader} with {}.`;
+        const start = page === "messages" ? first(".CommunicationCenter button.sendNewMessage") :
+          page === "conversation" ? first(".ConversationReply button.replyButton") : null;
+        if (start && !start.disabled && !start.form && start.getAttribute("aria-disabled") !== "true" && available("start_message")) {
+          const mode = page === "messages" ? "new" : "reply";
+          next += ` To compose without sending, use start_message with {"mode":"${mode}"}.`;
+        }
+      }
       return {
         status: "ok", page, signed_in: signedIn ? true : ["login", "verification"].includes(page) ? false : null,
         blocked, ready, login_step: page === "login" ? stage : null,

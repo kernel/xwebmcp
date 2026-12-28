@@ -36,11 +36,11 @@ function page(path, children = {}, signedIn = true) {
     assert.ok(conforms(definition.tool.outputSchema, result), name);
     return result;
   };
-  return { call, queue, location, children, window };
+  return { call, queue, location, children, window, env };
 }
 
 test("rejects unexpected inputs, other origins and subframes across the namespace", async () => {
-  assert.equal(tools.length, 14);
+  assert.equal(tools.length, 18);
   for (const { tool } of tools) {
     const p = page("Home");
     assert.equal((await p.call(tool, { url: "https://example.org" })).error_kind, "invalid_input");
@@ -189,4 +189,149 @@ test("medication and billing reads wait for rendered cards", async () => {
   assert.equal((await bills.call("get_billing_summary")).error_kind, "not_ready");
   bills.children["main .ba_card .ba_card_status"] = node("Due $15", { ".ba_card_status_due_amount": node("$15") });
   assert.equal((await bills.call("get_billing_summary")).balances[0].amount, "$15");
+});
+
+const inbox = "app/communication-center";
+const drawerSelector = '.Drawer.expanded[role="dialog"]';
+const dialogSelector = '[role="dialog"], [role="alertdialog"], dialog[open]';
+const optionSelector = ".workflowStep .SelectionList button.Topic.selectionOption:not(.aiTopic)";
+
+test("new message opens only the supported topic menu and stops at consent", async () => {
+  const p = page(inbox, { ".ConversationFolder": node() });
+  const launch = node();
+  const medical = node("Medical", { ".displayName": node("Ask a medical question") });
+  const other = node("Visit", { ".displayName": node("Start E-Visit") });
+  const drawer = node("", {
+    ".titleBar .title": node("New message"), [optionSelector]: [medical, other]
+  });
+  p.children[".CommunicationCenter button.sendNewMessage"] = launch;
+  launch.click = () => {
+    launch.clicks++;
+    p.children[drawerSelector] = drawer;
+    p.children[dialogSelector] = drawer;
+  };
+  assert.match((await p.call("get_page_context")).next_step, /start_message/);
+  assert.equal((await p.call("start_message", { mode: "new" })).status, "ok");
+  assert.equal(launch.clicks, 1);
+  assert.match((await p.call("get_page_context")).next_step, /get_message_composer/);
+  const menu = await p.call("get_message_composer");
+  assert.equal(menu.options.length, 1);
+  assert.equal(menu.options[0].label, "Ask a medical question");
+  const option = { option_ref: menu.options[0].option_ref };
+  const next = node("Next");
+  medical.click = () => {
+    medical.clicks++;
+    medical.isConnected = false;
+    drawer.children[".DisclaimerStep"] = node("", { ".disclaimerText": node("Sample terms"), button: next });
+  };
+  assert.equal((await p.call("choose_message_topic", option)).status, "ok");
+  const terms = await p.call("get_message_composer");
+  assert.equal(terms.step, "consent");
+  assert.equal(terms.notice, "Sample terms");
+  assert.equal(terms.options.length, 0);
+  assert.equal(terms.draft_ref, null);
+  assert.equal((await p.call("choose_message_topic", option)).error_kind, "stale_reference");
+  assert.equal(medical.clicks, 1);
+  assert.equal(other.clicks + next.clicks, 0);
+});
+
+class Field {
+  #value = "";
+  constructor() { Object.assign(this, node(), { maxLength: -1, events: [] }); }
+  set value(value) { this.#value = value; }
+  get value() { return this.#value; }
+  dispatchEvent(event) { this.events.push(event.type); }
+}
+
+function composer(reply = false) {
+  const p = page(reply ? `${inbox}/conversation` : inbox);
+  Object.assign(p.env, { HTMLInputElement: Field, HTMLTextAreaElement: Field, Event, setTimeout: resolve => resolve() });
+  const subject = new Field();
+  const body = new Field();
+  const send = node("Send");
+  const target = node(reply ? "Example team" : "Website Issues");
+  const editor = node("", {
+    ".MessageBodyInput textarea": body, '.subjectContainer input[type="text"]': reply ? [] : subject,
+    ".Actions button.sendMsg": send
+  });
+  const panel = node("", { ".MessageComposer": editor, ".titleBar .title": target });
+  if (reply) {
+    p.children[".ConversationDetails"] = node();
+    p.children[".ConversationDetails .ParticipantList .displayName"] = target;
+    p.children[".ConversationHeader .subject"] = node("Existing topic");
+    const button = node("Reply");
+    button.click = () => {
+      p.children[".ConversationReply.open .ReplyComposer"] = panel;
+      p.children[".ConversationDetails .ConversationReply.open .ReplyComposer"] = panel;
+    };
+    p.children[".ConversationReply button.replyButton"] = button;
+  } else {
+    p.children[dialogSelector] = panel;
+    p.children[drawerSelector] = panel;
+  }
+  return { ...p, body, subject, target, send };
+}
+
+test("fills a new message once and returns a preview without pressing Send", async () => {
+  const p = composer();
+  const { draft_ref } = await p.call("get_message_composer");
+  const draft = { draft_ref, subject: "Example", body: "First\nSecond" };
+  assert.equal((await p.call("draft_message", draft)).status, "ok");
+  const preview = await p.call("get_message_composer");
+  assert.equal(preview.subject, draft.subject);
+  assert.equal(preview.body, draft.body);
+  assert.equal(preview.draft_ref, null);
+  assert.equal(preview.send_enabled, true);
+  assert.deepEqual(p.body.events, ["input"]);
+  p.body.value = p.subject.value = "";
+  assert.equal((await p.call("draft_message", draft)).error_kind, "stale_reference");
+  assert.equal(p.send.clicks, 0);
+});
+
+test("replies are bound to the previewed conversation and do not change its subject", async () => {
+  const p = composer(true);
+  assert.equal((await p.call("start_message", { mode: "reply" })).status, "ok");
+  const preview = await p.call("get_message_composer");
+  assert.equal(preview.subject, "Existing topic");
+  const draft = { draft_ref: preview.draft_ref, subject: "", body: "Example reply" };
+  assert.equal((await p.call("draft_message", { ...draft, subject: "Changed" })).error_kind, "invalid_input");
+  p.location.search = "?id=other";
+  assert.equal((await p.call("draft_message", draft)).error_kind, "stale_reference");
+  assert.equal(p.body.value, "");
+  draft.draft_ref = (await p.call("get_message_composer")).draft_ref;
+  assert.equal((await p.call("draft_message", draft)).mode, "reply");
+  assert.equal(p.body.value, draft.body);
+  assert.equal(p.send.clicks, 0);
+});
+
+test("rejects invalid drafts, changed targets, obscured forms and pre-existing text before typing", async () => {
+  const p = composer();
+  const { draft_ref } = await p.call("get_message_composer");
+  const draft = { draft_ref, subject: "Example", body: "Example message" };
+  for (const change of [{ subject: "" }, { subject: "a\nb" }, { body: " " }, { send: true }]) {
+    assert.equal((await p.call("draft_message", { ...draft, ...change })).error_kind, "invalid_input");
+  }
+  p.body.maxLength = 3;
+  assert.equal((await p.call("draft_message", draft)).error_kind, "invalid_input");
+  p.body.maxLength = -1;
+  p.target.innerText = "Other topic";
+  assert.equal((await p.call("draft_message", draft)).error_kind, "stale_reference");
+  p.target.innerText = "Website Issues";
+  p.body.value = "Already here";
+  assert.equal((await p.call("draft_message", draft)).error_kind, "stale_reference");
+  p.children[dialogSelector] = [p.children[drawerSelector], node()];
+  assert.equal((await p.call("get_message_composer")).error_kind, "not_ready");
+  assert.equal(p.body.value, "Already here");
+  assert.equal(p.subject.value, "");
+  assert.equal(p.send.clicks, 0);
+});
+
+test("a form changing during input stops the fill and consumes the reference", async () => {
+  const p = composer();
+  const { draft_ref } = await p.call("get_message_composer");
+  p.subject.dispatchEvent = () => { p.body.value = "Restored draft"; };
+  const draft = { draft_ref, subject: "Example", body: "New text" };
+  assert.equal((await p.call("draft_message", draft)).error_kind, "not_ready");
+  assert.equal(p.body.value, "Restored draft");
+  assert.equal(p.send.clicks, 0);
 });

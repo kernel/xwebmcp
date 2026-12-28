@@ -3199,6 +3199,34 @@
     },
     {
       "domain": "mychart.trihealth.com",
+      "tool": "choose_message_topic",
+      "file": "domains/mychart.trihealth.com/choose_message_topic.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Allowlisted medical and customer service menus only. Medical consent and subsequent routing are manual."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "draft_message",
+      "file": "domains/mychart.trihealth.com/draft_message.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Text entry can trigger site autosave. No Send, consent, attachments or overwrite. Synthetic fill tests only; live submission not tested."
+    },
+    {
+      "domain": "mychart.trihealth.com",
       "tool": "get_appointment_details",
       "file": "domains/mychart.trihealth.com/get_appointment_details.js",
       "kind": "page",
@@ -3238,6 +3266,20 @@
       "status": "draft",
       "last_verified": null,
       "notes": "Rendered page only. Independent QA pending."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "get_message_composer",
+      "file": "domains/mychart.trihealth.com/get_message_composer.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Shows only supported message topics and current editor fields. Does not accept terms or inspect attachments. Independent QA pending."
     },
     {
       "domain": "mychart.trihealth.com",
@@ -3392,6 +3434,20 @@
       "status": "draft",
       "last_verified": null,
       "notes": "Current document only. Opening a detail may change its read status. Navigation is unconfirmed."
+    },
+    {
+      "domain": "mychart.trihealth.com",
+      "tool": "start_message",
+      "file": "domains/mychart.trihealth.com/start_message.js",
+      "kind": "page",
+      "namespace": "mychart.trihealth.com",
+      "url_patterns": [
+        "https://mychart.trihealth.com/*"
+      ],
+      "url_patterns_reason": "MyChart runs on its own host, separate from the public website.",
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Independent QA pending."
     },
     {
       "domain": "myntra.com",
