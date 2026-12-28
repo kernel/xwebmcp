@@ -40,7 +40,7 @@ function page(path) {
     const execute = runInNewContext(`(${definition.execute})`, { ...context, setTimeout: defer ? fn => scheduled.push(fn) : setTimeout });
     const result = plain(await execute(input));
     assert.ok(conforms(definition.tool.outputSchema, result), `${name}: ${JSON.stringify(result)}`);
-    assert.doesNotMatch(JSON.stringify(result), /TEST000[12]|fake-secret|hidden-nickname/);
+    assert.doesNotMatch(JSON.stringify(result), /TEST000[12]|fake-secret/);
     return result;
   }
   return { document, ui: document.children, run, scheduled, location, window };
@@ -94,10 +94,10 @@ async function accountPage(tab, label) {
   const { ui } = p;
   ui["nav.post-login .logout a"] = node();
   ui[".new-tab-root.selected .tab-label"] = node(label);
-  ui["h1.portfolio-dashboard__container-content--title span:not(.sr-only)"] = node("hidden-nickname");
+  ui["h1.portfolio-dashboard__container-content--title span:not(.sr-only)"] = node("Example savings");
   const accounts = ui[".acct-selector__acct-wrapper"] = ["TEST0001", "TEST0002"].map((number, i) => {
     const row = node("", {
-      ".acct-selector__acct-num": node(number), ".acct-selector__acct-name": node("hidden-nickname"),
+      ".acct-selector__acct-num": node(number), ".acct-selector__acct-name": node(i ? "Example reserve" : "Example savings"),
       ".acct-selector__acct-balance span:not(.sr-only)": node("$123.00")
     });
     row.classList = new Set(i ? [] : ["selected-hint"]);
@@ -110,6 +110,16 @@ async function accountPage(tab, label) {
   const input = { account_ref: list.accounts[0].account_ref };
   return { ...p, accounts, input, other: list.accounts[1].account_ref };
 }
+
+test("account lists and summaries include displayed names without exposing an embedded account number", async () => {
+  const { run, input, accounts } = await accountPage("summary", "Summary");
+  const list = await run("list_accounts");
+  assert.deepEqual(list.accounts.map(a => a.display_name), ["Example savings", "Example reserve"]);
+  assert.equal((await run("get_account_summary", input)).account.display_name, "Example savings");
+  assert.doesNotMatch(JSON.stringify(await run("get_page_context")), /Example savings/);
+  accounts[1].children[".acct-selector__acct-name"].innerText = "Example TEST0002";
+  assert.equal((await run("list_accounts")).accounts[1].display_name, "Example ••••0002");
+});
 
 test("selection survives reorder, not a changed account, ambiguous sidebar, or mismatched header", async () => {
   const { accounts, input, other, run, location, ui } = await accountPage("summary", "Summary");
@@ -212,15 +222,75 @@ test("only the requested expanded row contributes allowlisted details", async ()
   assert.equal((await run("open_activity_details", args)).error_kind, "unavailable");
 });
 
-test("paging checks the expected current page before clicking Next Page", async () => {
+async function pagedHistory() {
+  const p = await activityPage();
+  const controls = p.table.children;
+  const clicks = [];
+  function render(page) {
+    const labels = { lbCurrent: page, lbTotal: 7, lbFirstRowOnPage: page, lbLastRowOnPage: page, lbRecordCount: 7 };
+    for (const [key, n] of Object.entries(labels)) controls[`[data-ref="${key}"]`] = node(String(n));
+    for (const [label, to] of Object.entries({ First: 1, Previous: page - 1, Next: page + 1, Last: 7 })) {
+      const button = controls[`.ag-paging-button[aria-label="${label} Page"]`] = node();
+      button.disabled = page === to || to < 1 || to > 7;
+      button.click = () => { clicks.push(label); render(to); };
+    }
+  }
+  render(1);
+  return { ...p, controls, clicks };
+}
+
+test("History reads the displayed range, detects a search and refuses partial renders", async () => {
+  const { run, input, ui, controls, clicks } = await pagedHistory();
+  ui["activity-orders-app filter-by-search input"] = Object.assign(node(), { value: "fake-secret" });
+  controls['[data-ref="lbRecordCount"]'].innerText = "1,234";
+  controls['[data-ref="lbTotal"]'].innerText = "1,234";
+  const v = await run("list_activity", input);
+  assert.deepEqual([v.first_row, v.last_row, v.total_count, v.search_active], [1, 1, 1234, true]);
+  controls['[data-ref="lbLastRowOnPage"]'].innerText = "2";
+  assert.equal((await run("list_activity", input)).error_kind, "not_ready");
+  assert.deepEqual(clicks, []);
+});
+
+test("unpaged History distinguishes incomplete, complete and empty results", async () => {
   const { run, input, table } = await activityPage();
-  const page = table.children['[data-ref="lbCurrent"]'] = node("1");
-  const next = table.children['.ag-paging-button[aria-label="Next Page"]'] = node();
-  next.click = () => { next.clicks++; page.innerText = "2"; };
+  const grid = table.children["[role=grid]"] = node("", {}, { "aria-rowcount": "4" });
+  assert.equal((await run("list_activity", input)).total_count, null);
+  grid.attrs["aria-rowcount"] = "2";
+  const single = await run("list_activity", input);
+  assert.deepEqual([single.first_row, single.last_row, single.total_count], [1, 1, 1]);
+  table.children[".ag-center-cols-container .ag-row"] = [];
+  table.children[".ag-overlay-no-rows-wrapper"] = node();
+  const empty = await run("list_activity", input);
+  assert.deepEqual([empty.first_row, empty.last_row, empty.total_count], [null, null, 0]);
+});
+
+test("paging defaults to next and rejects stale, invalid and out-of-range requests without moving", async () => {
+  const { run, input, clicks } = await pagedHistory();
   const args = { ...input, page: "1" };
   assert.equal((await run("show_more_activity", args)).page, "2");
   assert.equal((await run("show_more_activity", args)).error_kind, "stale_reference");
-  assert.equal(next.clicks, 1);
+  for (const target_page of [0, 1.5, "3", null]) {
+    assert.equal((await run("show_more_activity", { ...input, page: "2", target_page })).error_kind, "invalid_input");
+  }
+  assert.equal((await run("show_more_activity", { ...input, page: "2", target_page: 8 })).error_kind, "unavailable");
+  assert.deepEqual(clicks, ["Next"]);
+});
+
+test("target pages use native controls in either direction and stop when already there", async () => {
+  const { run, input, clicks } = await pagedHistory();
+  for (const [page, target_page] of [["1", 6], ["6", 2], ["2", 2], ["2", 4]]) {
+    assert.equal((await run("show_more_activity", { ...input, page, target_page })).page, String(target_page));
+  }
+  assert.deepEqual(clicks, ["Last", "Previous", "First", "Next", "Next", "Next"]);
+});
+
+test("a filter change interrupts multi-step paging before a second click", async () => {
+  const { run, input, controls, ui, clicks } = await pagedHistory();
+  const next = controls['.ag-paging-button[aria-label="Next Page"]'];
+  const advance = next.click;
+  next.click = () => { advance(); ui["filter-by-time button"] = node("Past 90 days"); };
+  assert.equal((await run("show_more_activity", { ...input, page: "1", target_page: 3 })).error_kind, "outcome_unknown");
+  assert.deepEqual(clicks, ["Next"]);
 });
 
 test("malformed filters do not open controls, and period changes verify the applied label", async () => {

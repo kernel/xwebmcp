@@ -20,10 +20,10 @@
     tool: {
       name: "list_accounts",
       title: "List visible portfolio accounts with masked numbers and displayed values",
-      description: "Read the open account selector, including the displayed all-accounts value (not a sum of rows), group, last four, day change and opaque account_ref. Only visible rows, never expands groups. Use navigate_to_page with destination account and one reference; relist after a reload.",
+      description: "Read the open account selector, including the displayed all-accounts value (not a sum of rows), group, display_name (the visible name or nickname, not necessarily unique), last four, day change and opaque account_ref. Only visible rows, never expands groups. Use navigate_to_page with destination account and one reference; relist after a reload.",
       inputSchema: object({}),
       outputSchema: result({ total_value: optionalText, accounts: array(object({
-        account_ref: accountRef, selected: boolean, group: optionalText, masked_number: optionalText,
+        account_ref: accountRef, selected: boolean, group: optionalText, display_name: optionalText, masked_number: optionalText,
         value: optionalText, day_change: optionalText, day_change_percent: optionalText
       })) }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
@@ -77,11 +77,13 @@
       // @xwebmcp-end
       // @xwebmcp-inline lib/fidelity-summary.js
       function summary({ row, number, ref, selected }) {
+        const name = read(".acct-selector__acct-name", row);
+        const masked = number.length > 4 ? "••••" + number.slice(-4) : null;
         const group = row.closest(".acct-selector__group");
         const changes = all(".acct-selector__acct-gain-loss span:not(.sr-only)", row);
         return {
           account_ref: ref, selected, group: group && read(".acct-selector__group-name", group),
-          masked_number: number.length > 4 ? "••••" + number.slice(-4) : null,
+          display_name: name && name.replaceAll(number, masked || "••••"), masked_number: masked,
           value: read(".acct-selector__acct-balance span:not(.sr-only)", row),
           day_change: text(changes[0]), day_change_percent: text(changes[1])
         };

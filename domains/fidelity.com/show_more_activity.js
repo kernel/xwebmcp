@@ -19,9 +19,11 @@
     match: { url_patterns: ["https://digital.fidelity.com/ftgw/digital/portfolio/*"] },
     tool: {
       name: "show_more_activity",
-      title: "Advance the History pager by one page",
-      description: "Click Next Page once on Activity & Orders for account_ref if the pager is enabled. Pass the displayed page string from list_activity to guard against repeated calls. Returns the new page number, not additional rows.",
-      inputSchema: object({ account_ref: accountRef, page: { type: "string", minLength: 1 } }),
+      title: "Go to a History page",
+      description: "Pass the current page string from list_activity. Omit target_page to advance one page, or pass a one-based integer to move forward or backward using the visible pager. Stops if the account, filters or row count change. Call list_activity after moving to get fresh row references.",
+      inputSchema: object({
+        account_ref: accountRef, page: { type: "string", minLength: 1 }, target_page: { type: "integer", minimum: 1 }
+      }, ["account_ref", "page"]),
       outputSchema: result({ account_ref: accountRef, page: string, next_step: string }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
@@ -83,22 +85,85 @@
       const historyReady = () => history && visible(history) && !isLoading() && (rows().length || first(".ag-overlay-no-rows-wrapper", history));
       // @xwebmcp-end
 
-      if (!valid("account_ref", "page") || typeof input.account_ref !== "string" || !input.account_ref) return invalid();
+      // @xwebmcp-inline lib/fidelity-pager.js
+      const pageButton = direction => first(`.ag-paging-button[aria-label="${direction} Page"]`, history);
+      const searchText = () => first("activity-orders-app filter-by-search input")?.value.trim();
+      function count(label) {
+        if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(label)) return null;
+        const n = Number(label.replaceAll(",", ""));
+        return Number.isSafeInteger(n) ? n : null;
+      }
+      function pageRange() {
+        const size = rows().length;
+        const page = pageNumber();
+        const pages = read('[data-ref="lbTotal"]', history);
+        if (!page && !pages && !first(".ag-paging-panel", history) && !more()) {
+          // Small results have no pager. Don't infer completeness from rendered rows alone.
+          const grid = first("[role=grid]", history);
+          const rowCount = count(grid?.getAttribute("aria-rowcount"));
+          const details = all(".ag-full-width-container .ag-row", history).length;
+          const complete = !size || rowCount === size + 1 + details;
+          return { page, pages, first_row: size && complete ? 1 : null, last_row: size && complete ? size : null, total_count: complete ? size : null };
+        }
+        const firstRow = count(read('[data-ref="lbFirstRowOnPage"]', history));
+        const lastRow = count(read('[data-ref="lbLastRowOnPage"]', history));
+        const total = count(read('[data-ref="lbRecordCount"]', history));
+        const current = count(page);
+        const last = count(pages);
+        if (!current || !last || current > last || !firstRow || !lastRow || !total) return null;
+        if (lastRow > total || lastRow - firstRow + 1 !== size) return null;
+        if ((current === 1) !== (firstRow === 1) || (current === last) !== (lastRow === total)) return null;
+        return { page, pages, first_row: firstRow, last_row: lastRow, total_count: total };
+      }
+      // @xwebmcp-end
+
+      if (!valid("account_ref", "page", "target_page") || typeof input.account_ref !== "string" || !input.account_ref ||
+          typeof input.page !== "string" || !count(input.page)) return invalid();
+      const jump = "target_page" in input;
+      if (jump && (!Number.isSafeInteger(input.target_page) || input.target_page < 1)) return invalid();
       const error = checkAccount("activity");
       if (error) return error;
+      const start = historyReady() && pageRange();
+      if (!start || start.page !== input.page) return fail("stale_reference", "Use list_activity to check the current page.");
+      let current = count(start.page);
+      const last = count(start.pages);
+      const target = jump ? input.target_page : current + 1;
+      if (target > last) return fail("unavailable", "Choose a page within the range reported by list_activity.");
 
-      if (typeof input.page !== "string" || !input.page) return invalid();
-      if (!historyReady() || pageNumber() !== input.page) return fail("stale_reference", "Use list_activity to check the current page.");
-      const next = more();
-      if (!enabled(next)) return fail("unavailable", "History does not offer another page.");
-      next.click();
-      for (let i = 0; i < 25; i++) {
-        await wait(100);
-        if (checkAccount("activity")) break;
-        const page = pageNumber();
-        if (page && page !== input.page && historyReady()) return { status: "ok", account_ref: input.account_ref, page, next_step: "Call list_activity for the new page." };
+      const filters = () => JSON.stringify([timeLabel(), chips(), searchText()]);
+      const initialFilters = filters();
+      const deadline = Date.now() + 10000;
+      const stopped = () => fail("outcome_unknown", "Paging stopped. Call list_activity to check the current page and filters before continuing.");
+      while (current !== target) {
+        if (Date.now() >= deadline) return stopped();
+        // The pager has no page-number input. Use an endpoint when it saves clicks.
+        let direction = current < target ? "Next" : "Previous";
+        let expected = current < target ? current + 1 : current - 1;
+        const distance = Math.abs(current - target);
+        if (target < distance && enabled(pageButton("First"))) {
+          direction = "First";
+          expected = 1;
+        } else if (last - target + 1 < distance && enabled(pageButton("Last"))) {
+          direction = "Last";
+          expected = last;
+        }
+        const button = pageButton(direction);
+        if (!enabled(button)) return fail("unavailable", "The site does not offer this paging control. Check list_activity.");
+        button.click();
+        for (let i = 0; i < 25; i++) {
+          await wait(100);
+          if (Date.now() >= deadline || checkAccount("activity") || filters() !== initialFilters) return stopped();
+          const state = historyReady() && pageRange();
+          if (!state) continue;
+          if (state.pages !== start.pages || state.total_count !== start.total_count) return stopped();
+          if (count(state.page) === current) continue;
+          if (count(state.page) !== expected) return stopped();
+          current = expected;
+          break;
+        }
+        if (current !== expected) return stopped();
       }
-      return fail("outcome_unknown", "Check list_activity before paging again.");
+      return { status: "ok", account_ref: input.account_ref, page: pageNumber(), next_step: "Call list_activity for this page." };
     }
   }];
 })()

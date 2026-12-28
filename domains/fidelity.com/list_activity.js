@@ -20,11 +20,12 @@
     tool: {
       name: "list_activity",
       title: "Read one page of transaction history and its active filters",
-      description: "Read History on Activity & Orders for account_ref, in displayed order, including the date filter, selected types and page information. Not the open orders or transfers panels. Use show_more_activity to advance the site pager. Expanded rows include detail fields inline. For a collapsed transaction call open_activity_details once to expand and read it.",
+      description: "Read History on Activity & Orders for account_ref, in displayed order, including the date filter, selected types, search state, inclusive one-based first_row and last_row, and total_count for the current filters. Null counts mean unverified coverage; empty history has zero total and null bounds. Not the open orders or transfers panels. Pass page to show_more_activity to advance, optionally with target_page to jump. Expanded rows include detail fields inline. For a collapsed transaction call open_activity_details once to expand and read it.",
       inputSchema: object({ account_ref: accountRef }),
       outputSchema: result({
         account_ref: accountRef, period: optionalText, filters: array(string), page: optionalText, pages: optionalText,
-        has_next_page: boolean, transactions: array(object({
+        first_row: { type: ["integer", "null"] }, last_row: { type: ["integer", "null"] }, total_count: { type: ["integer", "null"] },
+        search_active: { type: ["boolean", "null"] }, has_next_page: boolean, transactions: array(object({
           activity_ref: string, date: optionalText, description: optionalText, amount: optionalText, cash_balance: optionalText,
           can_expand: boolean, expanded: boolean, fields: array(object({ label: string, value: string }))
         }))
@@ -126,19 +127,54 @@
       }
       // @xwebmcp-end
 
+      // @xwebmcp-inline lib/fidelity-pager.js
+      const pageButton = direction => first(`.ag-paging-button[aria-label="${direction} Page"]`, history);
+      const searchText = () => first("activity-orders-app filter-by-search input")?.value.trim();
+      function count(label) {
+        if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(label)) return null;
+        const n = Number(label.replaceAll(",", ""));
+        return Number.isSafeInteger(n) ? n : null;
+      }
+      function pageRange() {
+        const size = rows().length;
+        const page = pageNumber();
+        const pages = read('[data-ref="lbTotal"]', history);
+        if (!page && !pages && !first(".ag-paging-panel", history) && !more()) {
+          // Small results have no pager. Don't infer completeness from rendered rows alone.
+          const grid = first("[role=grid]", history);
+          const rowCount = count(grid?.getAttribute("aria-rowcount"));
+          const details = all(".ag-full-width-container .ag-row", history).length;
+          const complete = !size || rowCount === size + 1 + details;
+          return { page, pages, first_row: size && complete ? 1 : null, last_row: size && complete ? size : null, total_count: complete ? size : null };
+        }
+        const firstRow = count(read('[data-ref="lbFirstRowOnPage"]', history));
+        const lastRow = count(read('[data-ref="lbLastRowOnPage"]', history));
+        const total = count(read('[data-ref="lbRecordCount"]', history));
+        const current = count(page);
+        const last = count(pages);
+        if (!current || !last || current > last || !firstRow || !lastRow || !total) return null;
+        if (lastRow > total || lastRow - firstRow + 1 !== size) return null;
+        if ((current === 1) !== (firstRow === 1) || (current === last) !== (lastRow === total)) return null;
+        return { page, pages, first_row: firstRow, last_row: lastRow, total_count: total };
+      }
+      // @xwebmcp-end
+
       if (!valid("account_ref") || typeof input.account_ref !== "string" || !input.account_ref) return invalid();
       const error = checkAccount("activity");
       if (error) return error;
 
       if (!historyReady()) return fail("not_ready", "Wait for History on Activity & Orders or enable History in the site filters.");
 
+      const range = pageRange();
+      if (!range) return fail("not_ready", "The History pager and transaction rows disagree. Wait and call list_activity again.");
       const transactions = rows().map(row => ({
         ...activity(row), can_expand: enabled(toggle(row)) && !expanded(row), expanded: expanded(row), fields: detailFields(row)
       }));
       if (transactions.some(t => !t.date || !t.description)) return fail("not_ready", "Wait for the transaction rows to finish rendering.");
+      const search = searchText();
       return {
-        status: "ok", account_ref: input.account_ref, period: timeLabel(), filters: chips(), page: pageNumber(),
-        pages: read('[data-ref="lbTotal"]', history), has_next_page: enabled(more()), transactions
+        status: "ok", account_ref: input.account_ref, period: timeLabel(), filters: chips(),
+        search_active: search === undefined ? null : !!search, ...range, has_next_page: enabled(more()), transactions
       };
     }
   }];
