@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/Visits",
+      "https://mychart.trihealth.com/MyChart/Visits?*",
+      "https://mychart.trihealth.com/MyChart/Visits/",
+      "https://mychart.trihealth.com/MyChart/Visits/?*"
+    ] },
     tool: {
       name: "list_appointments",
       description: "List loaded upcoming and past visit cards on the Visits page. Use appointment_ref with get_appointment_details on this page.",

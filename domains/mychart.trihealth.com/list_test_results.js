@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/test-results",
+      "https://mychart.trihealth.com/MyChart/app/test-results?*",
+      "https://mychart.trihealth.com/MyChart/app/test-results/",
+      "https://mychart.trihealth.com/MyChart/app/test-results/?*"
+    ] },
     tool: {
       name: "list_test_results",
       description: "List loaded test results in the current view. Use test_result_ref with open_test_result on this page. If more_available, load older rows in the browser and list again.",

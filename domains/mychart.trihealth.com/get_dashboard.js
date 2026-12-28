@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/Home",
+      "https://mychart.trihealth.com/MyChart/Home?*",
+      "https://mychart.trihealth.com/MyChart/Home/",
+      "https://mychart.trihealth.com/MyChart/Home/?*"
+    ] },
     tool: {
       name: "get_dashboard",
       description: "Read visible MyChart home feed notifications and reminders without following their links. Use navigate_to_page for individual sections.",

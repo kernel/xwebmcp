@@ -15,7 +15,16 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center",
+      "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
+    ] },
     tool: {
       name: "get_message_composer",
       description: "Inspect the current MyChart topic menu, consent step or open new-message or reply editor without changing it. Use a listed option_ref with choose_message_topic. A draft_ref is for filling a blank editor only. For replies target lists the displayed conversation participants; for new messages it is the window heading, not a verified delivery address. Use preview_message before requesting approval to send.",

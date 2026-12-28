@@ -15,7 +15,16 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center",
+      "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
+    ] },
     tool: {
       name: "preview_message",
       description: "Review a completed plain-text reply or routed customer service message before sending. Show the user the exact displayed destination, subject, body and notice, and obtain explicit approval before calling send_message. The review_ref expires after five minutes or when replaced. No submission, attachments, medical consent or new unrouted questions.",

@@ -58,6 +58,7 @@
         dashboard: "/MyChart/Home",
         messages: "/MyChart/Messaging",
         appointments: "/MyChart/Visits",
+        scheduling: "/MyChart/Scheduling",
         test_results: "/MyChart/Clinical/TestResults",
         medications: "/MyChart/Clinical/Medications",
         billing: "/MyChart/Billing/Summary"
@@ -74,7 +75,9 @@
         "/mychart/home": ["dashboard", "get_dashboard", "main .feedItem:not(.slide)"],
         "/mychart/app/communication-center": ["messages", "list_messages", ".ConversationFolder"],
         "/mychart/app/communication-center/conversation": ["conversation", "get_message_thread", ".ConversationMessages .Message"],
+        "/mychart/app/visits/past-details": ["visit_summary", "get_visit_summary", ".AfterVisitSummary"],
         "/mychart/visits": ["appointments", "list_appointments", ".Visits .pastvisits"],
+        "/mychart/scheduling": ["scheduling", "get_scheduling_context", "#scheduling-workflow"],
         "/mychart/app/test-results": ["test_results", "list_test_results", ".ResultList"],
         "/mychart/app/test-results/details": ["test_result", "get_test_result", ".ResultDetailsMainContentSection"],
         "/mychart/clinical/medications": ["medications", "list_medications", ".medicationcontainer"],
@@ -102,6 +105,9 @@
         next = `Securely fill the ${stage} field with the vault, then ${available("login") ? "call login" : "use the form"}.`;
       } else if (ready && reader && available(reader)) {
         next = `Call ${reader} with {}.`;
+        if (page === "appointments" && available("navigate_to_page")) {
+          next += " To inspect a past visit reason, navigate_to_page with page visit_summary and its appointment_ref.";
+        }
         const start = page === "messages" ? first(".CommunicationCenter button.sendNewMessage") :
           page === "conversation" ? first(".ConversationReply button.replyButton") : null;
         if (start && !start.disabled && !start.form && start.getAttribute("aria-disabled") !== "true" && available("start_message")) {

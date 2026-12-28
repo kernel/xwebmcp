@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/conversation/?*"
+    ] },
     tool: {
       name: "get_message_thread",
       description: "Read the open conversation in page order, including rendered message text and attachment labels, without downloading files or replying. If more_available, load older messages in the browser and read again.",

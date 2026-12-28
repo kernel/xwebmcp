@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/test-results/details",
+      "https://mychart.trihealth.com/MyChart/app/test-results/details?*",
+      "https://mychart.trihealth.com/MyChart/app/test-results/details/",
+      "https://mychart.trihealth.com/MyChart/app/test-results/details/?*"
+    ] },
     tool: {
       name: "get_test_result",
       description: "Read the open test result, preserving rendered values, ranges and provider comments as text. No interpretation or expansion of hidden sections.",

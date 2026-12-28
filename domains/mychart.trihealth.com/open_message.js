@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center",
+      "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/?*"
+    ] },
     tool: {
       name: "open_message",
       description: "Schedule opening one conversation from list_messages on the current page. May mark it read. Rediscover tools after navigation and call get_page_context to confirm arrival. Then call get_message_thread.",

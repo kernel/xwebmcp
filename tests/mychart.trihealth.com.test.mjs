@@ -40,7 +40,7 @@ function page(path, children = {}, signedIn = true) {
 }
 
 test("rejects unexpected inputs, other origins and subframes across the namespace", async () => {
-  assert.equal(tools.length, 20);
+  assert.equal(tools.length, 31);
   for (const { tool } of tools) {
     const p = page("Home");
     assert.equal((await p.call(tool, { url: "https://example.org" })).error_kind, "invalid_input");
@@ -421,4 +421,198 @@ test("a new message needs a selected service topic, not just an editor with a pl
   assert.equal(preview.target, "Website Issues");
   assert.equal((await p.call("send_message", { review_ref: preview.review_ref, confirm_send: true })).status, "scheduled");
   assert.equal(p.send.clicks, 1);
+});
+
+test("discovery scopes tools to actual routes, not neighboring pages or query strings", () => {
+  const sandbox = { URL };
+  runInNewContext(readFileSync(new URL("../extension/lib/url-pattern.js", import.meta.url), "utf8"), sandbox);
+  const visible = path => tools.filter(entry => sandbox.xw.urlPattern.matchesAny(origin + path, entry.url_patterns))
+    .map(entry => entry.tool).filter(name => !["get_page_context", "navigate_to_page"].includes(name));
+  const routes = {
+    "Authentication/Login": ["login"], Home: ["get_dashboard"],
+    Visits: ["get_appointment_details", "list_appointments"], "app/visits/past-details": ["get_visit_summary"],
+    "Clinical/Medications": ["list_medications"], "Billing/Summary": ["get_billing_summary"],
+    "app/test-results": ["list_test_results", "open_test_result"], "app/test-results/details": ["get_test_result"],
+    "app/communication-center": ["choose_message_topic", "draft_message", "get_message_composer", "list_messages", "open_message", "preview_message", "send_message", "start_message"],
+    "app/communication-center/conversation": ["draft_message", "get_message_composer", "get_message_thread", "preview_message", "send_message", "start_message"],
+    Scheduling: ["get_scheduling_context", "list_available_slots", "load_more_slots", "preview_appointment", "release_slot", "schedule_appointment", "select_scheduling_option", "select_slot", "set_appointment_comments", "set_availability_filters"]
+  };
+  for (const [route, names] of Object.entries(routes)) {
+    for (const suffix of ["", "/", "?id=example", "/?id=example#section"]) {
+      assert.deepEqual(visible(`/MyChart/${route}${suffix}`), names);
+    }
+  }
+  assert.deepEqual(visible("/mychart/Authentication/Login"), ["login"]);
+  assert.deepEqual(visible("/MyChart/SchedulingOther?return=/MyChart/Scheduling"), []);
+  assert.deepEqual(tools.filter(t => t.url_patterns.includes(origin + "/*")).map(t => t.tool), ["get_page_context", "navigate_to_page"]);
+});
+
+test("visit history navigates by reference and reads only the displayed visit reason", async () => {
+  const link = node("View summary");
+  const card = node("Office visit", { '.avs[role="link"]': link });
+  card.closest = selector => selector === ".pastvisits" ? node() : null;
+  const p = page("Visits", {
+    ".Visits .pastvisits": node(), ".upcomingvisits .nodata": node(),
+    ".upcomingvisits .card, .pastvisits .pastvisit": card, ".pastvisits .pastvisit": card
+  });
+  const [visit] = (await p.call("list_appointments")).appointments;
+  const nav = { page: "visit_summary", appointment_ref: visit.appointment_ref };
+  assert.equal((await p.call("navigate_to_page", nav)).status, "scheduled");
+  assert.equal(link.clicks, 0);
+  p.queue.shift()();
+  assert.equal(link.clicks, 1);
+  const report = node("unrelated history", { ".sectReasonForVisit": node("Routine exam") });
+  const detail = page("app/visits/past-details", {
+    ".AfterVisitSummary": node(), ".AfterVisitSummary .InternalReportViewerWrapper": { ...node(), shadowRoot: report }
+  });
+  const result = await detail.call("get_visit_summary");
+  assert.equal(result.reason_for_visit, "Routine exam");
+  assert.ok(!JSON.stringify(result).includes("unrelated history"));
+});
+
+function wizard() {
+  const p = page("Scheduling", { "#scheduling-workflow": node() });
+  p.env.Event = Event;
+  const dom = p.children;
+  const filter = Object.assign(new Field(), { focus() {}, blur() {} });
+  filter.value = "01/01/2030";
+  const team = Object.assign(node(), { checked: false });
+  const summary = { Provider: "Example clinician", RFV: "Routine visit", Location: "Example office", Time: "Monday May 6, 2030 9:00 AM" };
+  for (const [key, value] of Object.entries(summary)) {
+    const row = node("", { ".selectedItem": node(value) });
+    dom[`.summaryComplete .summary${key}`] = { ...node(), closest: selector => selector === ".summaryComplete" ? row : null };
+  }
+  dom[".summaryInfo.summaryComplete"] = node("", { ".summarySpan .subtle": node("Reason for visit"), ".selectedItem": node(summary.RFV) });
+  dom[".filtersContainer input.daterangeinput"] = filter;
+  dom[".filtersContainer input.toggleTeams"] = team;
+  dom[".summaryActive .summaryTime"] = node();
+  const comments = Object.assign(new Field(), { focus() {}, blur() {} });
+  const submit = node("Schedule it");
+  const edit = node("Edit");
+  const panel = node("", {
+    ".commentssection textarea": comments, "a.schedule.completeworkflow": submit,
+    'a.edit-link-inline[aria-label="Edit time selection"]': edit,
+    ".apptDate": node("Monday May 6, 2030"), ".apptTime": node("Starts at 9:00 AM"),
+    ".apptDetails": node("Example visit"), ".apptDetails p": node("Estimated amount"),
+    ".step-header .subtlecolor": node("This appointment time is reserved for you until 12:00 PM."),
+    "input, select, textarea": [comments]
+  });
+  const parents = {
+    "div.day": node("", { ".dayheader": node("Monday May 6, 2030") }),
+    ".providersection": node("", { ".providerBioLink": node(summary.Provider) }),
+    ".departmentSlots": node("", { ".locationheader h5": node(summary.Location) })
+  };
+  const slot = node("9:00 AM\nExample details");
+  slot.closest = selector => parents[selector] || null;
+  dom[".slotsData div.day a.slot"] = [slot];
+  slot.click = () => {
+    slot.clicks++;
+    delete dom[".summaryActive .summaryTime"];
+    dom[".summaryActive .summaryConfirmation"] = node();
+    dom["div.confirmationstep"] = panel;
+    dom["div.confirmationstep .apptDate"] = panel.children[".apptDate"];
+  };
+  edit.click = () => {
+    edit.clicks++;
+    delete dom[".summaryActive .summaryConfirmation"];
+    dom[".summaryActive .summaryTime"] = node();
+    dom["input.daterangeinput"] = filter;
+  };
+  return { ...p, dom, filter, team, slot, panel, comments, submit, edit };
+}
+
+test("one choice tool follows the active step and refuses stale choices", async () => {
+  const p = wizard();
+  const selector = ".ProviderList .SchedulingOption:not(.addItem) button.action";
+  p.dom[".LandingPageReact .ProviderList"] = node();
+  const provider = node("Example clinician", { ".optionTitle": node("Example clinician") });
+  p.dom[selector] = provider;
+  const state = await p.call("get_scheduling_context");
+  const args = { step: state.step, option_ref: state.choices[0].option_ref };
+  assert.equal(args.step, "provider");
+  provider.innerText = "Different clinician";
+  assert.equal((await p.call("select_scheduling_option", args)).error_kind, "stale_reference");
+  assert.equal(provider.clicks, 0);
+  provider.click = () => { delete p.dom[".LandingPageReact .ProviderList"]; };
+  args.option_ref = (await p.call("get_scheduling_context")).choices[0].option_ref;
+  assert.equal((await p.call("select_scheduling_option", args)).step, "time");
+  assert.equal((await p.call("select_scheduling_option", args)).error_kind, "not_ready");
+});
+
+test("slot reads never load more, and date or filter changes invalidate existing times", async () => {
+  const p = wizard();
+  const more = node("Show more appointment times");
+  more.click = () => {
+    more.clicks++;
+    p.dom[".slotsData div.day a.slot"].push({ ...p.slot, innerText: "10:00 AM" });
+  };
+  p.dom[".loadanotherbatchbutton"] = more;
+  const list = await p.call("list_available_slots");
+  assert.equal(list.slots.length, 1);
+  assert.equal(more.clicks + p.slot.clicks, 0);
+  assert.equal((await p.call("load_more_slots")).loaded, 2);
+  assert.equal(more.clicks, 1);
+  assert.equal((await p.call("list_available_slots", { limit: 1 })).next_offset, 1);
+  assert.equal((await p.call("list_available_slots", { offset: 1 })).slots[0].time, "10:00 AM");
+  for (const input of [{ start_date: "2030-02-30" }, { periods: ["Monday"] }, { include_team: 1 }, { periods: [], include_team: true }]) {
+    assert.equal((await p.call("set_availability_filters", input)).error_kind, "invalid_input");
+  }
+  assert.equal((await p.call("set_availability_filters", { start_date: "2030-05-06" })).status, "ok");
+  assert.equal(p.filter.value, "05/06/2030");
+  assert.equal(p.team.clicks, 0);
+  assert.equal((await p.call("select_slot", { slot_ref: list.slots[0].slot_ref })).error_kind, "stale_reference");
+  assert.equal(p.slot.clicks, 0);
+});
+
+async function readyAppointment() {
+  const p = wizard();
+  const [slot] = (await p.call("list_available_slots")).slots;
+  assert.equal((await p.call("select_slot", { slot_ref: slot.slot_ref })).step, "review");
+  assert.equal((await p.call("preview_appointment")).review_ref, null);
+  assert.equal((await p.call("set_appointment_comments", { comments: "Routine visit" })).status, "ok");
+  assert.equal((await p.call("set_appointment_comments", { comments: "Replacement" })).error_kind, "not_ready");
+  const preview = await p.call("preview_appointment");
+  assert.equal(preview.appointment.comments, "Routine visit");
+  assert.ok(preview.review_ref);
+  return { ...p, args: { review_ref: preview.review_ref, confirm_booking: true } };
+}
+
+test("release returns to availability and makes the old booking preview unusable", async () => {
+  const p = await readyAppointment();
+  assert.equal((await p.call("release_slot")).status, "ok");
+  assert.equal(p.edit.clicks, 1);
+  assert.equal((await p.call("schedule_appointment", p.args)).status, "error");
+  assert.equal(p.submit.clicks, 0);
+});
+
+test("an approved appointment schedules one click and never claims confirmation", async () => {
+  const p = await readyAppointment();
+  for (const confirm_booking of [false, "true", null]) {
+    assert.equal((await p.call("schedule_appointment", { ...p.args, confirm_booking })).error_kind, "invalid_input");
+  }
+  assert.equal((await p.call("schedule_appointment", p.args)).outcome, "unknown");
+  assert.equal((await p.call("schedule_appointment", p.args)).status, "error");
+  assert.equal(p.queue.length, 1);
+  assert.equal(p.submit.clicks, 0);
+  p.queue.shift()();
+  assert.equal(p.submit.clicks, 1);
+});
+
+test("booking rechecks identity, details, consent, expiry and controls even after scheduling the click", async () => {
+  for (const change of [
+    p => { p.comments.value = "Changed"; },
+    p => { p.panel.children[".apptDetails p"].innerText = "Updated cost"; },
+    p => { p.panel.children[".apptTime"].innerText = "Starts at 10:00 AM"; },
+    p => { p.dom[".summaryComplete .summaryProvider"].hidden = true; },
+    p => { p.dom[dialogSelector] = node(); },
+    p => { p.panel.children["input, select, textarea"].push({ ...node(), matches: () => false }); },
+    p => { p.submit.disabled = true; },
+    p => { p.env.Date = { now: () => Date.now() + 301000 }; }
+  ]) {
+    const p = await readyAppointment();
+    assert.equal((await p.call("schedule_appointment", p.args)).status, "scheduled");
+    change(p);
+    p.queue.shift()();
+    assert.equal(p.submit.clicks, 0);
+  }
 });

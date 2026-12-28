@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/app/communication-center",
+      "https://mychart.trihealth.com/MyChart/app/communication-center?*",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/",
+      "https://mychart.trihealth.com/MyChart/app/communication-center/?*"
+    ] },
     tool: {
       name: "list_messages",
       description: "List the loaded conversations in the current MyChart folder without opening them. Pass message_ref to open_message on this page. If more_available, use the site to load older rows and list again.",

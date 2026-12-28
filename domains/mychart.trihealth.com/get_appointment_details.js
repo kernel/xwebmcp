@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/Visits",
+      "https://mychart.trihealth.com/MyChart/Visits?*",
+      "https://mychart.trihealth.com/MyChart/Visits/",
+      "https://mychart.trihealth.com/MyChart/Visits/?*"
+    ] },
     tool: {
       name: "get_appointment_details",
       description: "Read all displayed lines on one visit card from list_appointments, including location, instructions and check-in status when shown. Does not open documents or start check-in.",

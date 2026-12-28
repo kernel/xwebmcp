@@ -15,7 +15,12 @@
 
   return [{
     kind: "page",
-    match: { url_patterns: ["https://mychart.trihealth.com/*"] },
+    match: { url_patterns: [
+      "https://mychart.trihealth.com/MyChart/Clinical/Medications",
+      "https://mychart.trihealth.com/MyChart/Clinical/Medications?*",
+      "https://mychart.trihealth.com/MyChart/Clinical/Medications/",
+      "https://mychart.trihealth.com/MyChart/Clinical/Medications/?*"
+    ] },
     tool: {
       name: "list_medications",
       description: "Read rendered medication cards, directions and displayed prescription details without requesting refills. Does not expand hidden sections.",
