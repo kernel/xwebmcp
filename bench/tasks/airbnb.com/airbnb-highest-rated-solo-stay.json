@@ -1,0 +1,42 @@
+{
+  "id": "airbnb-highest-rated-solo-stay",
+  "domain": "airbnb.com",
+  "stage": "find",
+  "prompt": "On airbnb.com, look at the first page of search results for stays in {{city}} from {{check_in}} to {{check_out}} for {{adults}} adult. Among listings on that first page that have a displayed numeric rating, find the highest-rated stay (breaking ties by the lowest total price). Report the listing's title as the property, its rating and the total price the site shows for the whole stay in US dollars. Reply with JSON: {\"property\": string, \"review_score\": number, \"total\": number}.",
+  "fixture": {
+    "city": "Denver, Colorado",
+    "check_in": {
+      "days_from_start": 45
+    },
+    "check_out": {
+      "days_from_start": 47
+    },
+    "adults": 1
+  },
+  "start_url": "https://www.airbnb.com/",
+  "answer_schema": "schemas/stay-price.json",
+  "rules": [
+    {
+      "path": "review_score",
+      "range": [
+        4,
+        5
+      ]
+    },
+    {
+      "path": "total",
+      "range": [
+        20,
+        5000
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "review_score",
+    "better": "higher",
+    "tolerance": 0.05
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
