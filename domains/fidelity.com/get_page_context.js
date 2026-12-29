@@ -112,13 +112,34 @@
           tools = null;
         }
       }
+      // @xwebmcp-inline lib/fidelity-verification.js
+      const verificationSent = Symbol.for("xwebmcp.fidelity.verificationSent");
+      const codeField = first("#dom-totp-security-code-input");
+      const continueButton = first("#dom-totp-code-continue-button");
+      const trustDevice = first("#dom-trust-device-checkbox");
+      const form = codeField?.form;
+      function verificationReady() {
+        return location.pathname === "/prgw/digital/signin/retail" && form && form.action === location.href &&
+          !form.hasAttribute("action") && !form.hasAttribute("method") &&
+          first("#dom-totp-security-code-input") === codeField && first("#dom-totp-code-continue-button") === continueButton &&
+          first("#dom-trust-device-checkbox") === trustDevice &&
+          enabled(codeField) && codeField.type === "text" && !codeField.readOnly && codeField.form === form &&
+          visible(trustDevice) && trustDevice.type === "checkbox" && trustDevice.form === form && !trustDevice.checked &&
+          enabled(continueButton) && continueButton.type === "submit" && continueButton.form === form &&
+          !continueButton.hasAttribute("formaction") && !continueButton.hasAttribute("formmethod");
+      }
+      // @xwebmcp-end
       const auth = signInState();
       const busy = unsettled();
       const account = onPortfolio() && !busy ? selectedAccount()?.ref || null : null;
       const tabs = onPortfolio() && !busy ? Object.keys(tabNames).filter(tabControl) : [];
       let next = "Check the open page in the browser.";
-      if (auth === "authenticator_required") next = "Have the user enter the authenticator code and continue in the browser, not in chat.";
-      else if (auth === "credentials_rejected") next = "Stop. Have the user verify the login before reloading; do not retry automatically.";
+      if (auth === "authenticator_required") {
+        if (document[verificationSent]) next = "Verification was already attempted. Check the page; do not resubmit.";
+        else if (tools?.includes("submit_verification_code") && verificationReady() && !codeField.value) {
+          next = "Use submit_verification_code with a fresh code via secure input, or have the user continue in the browser.";
+        } else next = "Have the user complete verification in the browser, not in chat.";
+      } else if (auth === "credentials_rejected") next = "Stop. Have the user verify the login before reloading; do not retry automatically.";
       else if (busy) next = "Wait for the page to finish loading and check again.";
       else if (auth === "login") next = "Securely fill username and password in the browser before submitting once.";
       else if (onPortfolio()) next = account ? "Use the selected account_ref for the open tab or choose an available tab." : "List accounts and select one account before reading its details.";

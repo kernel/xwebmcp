@@ -2024,7 +2024,7 @@
       ],
       "status": "draft",
       "last_verified": null,
-      "notes": "Requires a securely prefilled form. Submission is not confirmation. Authenticator entry is manual; independent QA pending.",
+      "notes": "Requires a securely prefilled form. Submission is not confirmation. Verification is a separate step; independent QA pending.",
       "url_patterns_reason": "Limit registration to the retail sign-in and portfolio app, excluding other Fidelity products."
     },
     {
@@ -2083,6 +2083,21 @@
       "last_verified": null,
       "notes": "Retail portfolio only. Independent QA pending.",
       "url_patterns_reason": "Only the retail portfolio app provides these account views."
+    },
+    {
+      "domain": "fidelity.com",
+      "tool": "submit_verification_code",
+      "file": "domains/fidelity.com/submit_verification_code.js",
+      "kind": "page",
+      "namespace": "fidelity.com",
+      "url_patterns": [
+        "https://digital.fidelity.com/prgw/digital/signin/retail",
+        "https://digital.fidelity.com/prgw/digital/signin/retail?*"
+      ],
+      "status": "draft",
+      "last_verified": null,
+      "notes": "Authenticator prompt only, with device trust off. Submission is not confirmation. Independent QA pending.",
+      "url_patterns_reason": "Only the retail sign-in route hosts this authenticator form."
     },
     {
       "domain": "flyfrontier.com",

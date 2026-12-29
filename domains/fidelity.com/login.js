@@ -19,8 +19,8 @@
     match: { url_patterns: ["https://digital.fidelity.com/prgw/digital/*"] },
     tool: {
       name: "login",
-      title: "Submit the prefilled retail login once and leave authenticator entry to the user",
-      description: "Only after approval and secure browser fill of username and password, pass confirm: true. Never supply secrets to this tool. Schedules one click, not proof of sign-in. Never retries, changes trust settings, or enters codes. Rediscover tools and call get_page_context; if verification is required, ask the user to complete it in the browser.",
+      title: "Submit the prefilled retail login once",
+      description: "Only after approval and secure browser fill of username and password, pass confirm: true. Never supply secrets to this tool. Schedules one click, not proof of sign-in. Never retries, changes trust settings, or enters codes. Rediscover tools and call get_page_context to check for a separate verification step.",
       inputSchema: object({ confirm: { const: true } }),
       outputSchema: result({ next_step: string }, "submission_scheduled"),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
