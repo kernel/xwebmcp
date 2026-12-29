@@ -1,0 +1,45 @@
+{
+  "id": "resy-japanese-tables-la",
+  "domain": "resy.com",
+  "stage": "find",
+  "prompt": "On resy.com, find three {{cuisine}} restaurants in {{city}} that have an open table for {{party}} on {{date}} between {{from}} and {{to}}, and one open time each offers in that window. Do not select a time. Reply with JSON: {\"places\": [{\"name\": string, \"detail\": the time in 24-hour HH:MM}]}.",
+  "fixture": {
+    "cuisine": "Japanese",
+    "city": "Los Angeles",
+    "party": 2,
+    "date": {
+      "days_from_start": 7
+    },
+    "from": "17:30",
+    "to": "21:30"
+  },
+  "start_url": "https://resy.com/cities/los-angeles-ca",
+  "answer_schema": "schemas/named-places.json",
+  "rules": [
+    {
+      "path": "places",
+      "count": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "places[].name",
+      "unique": true
+    },
+    {
+      "path": "places[].detail",
+      "time": true
+    },
+    {
+      "path": "places[].detail",
+      "range": [
+        "{{from}}",
+        "{{to}}"
+      ]
+    }
+  ],
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

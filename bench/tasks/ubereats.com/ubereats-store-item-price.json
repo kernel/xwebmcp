@@ -1,0 +1,34 @@
+{
+  "id": "ubereats-store-item-price",
+  "domain": "ubereats.com",
+  "stage": "inspect",
+  "prompt": "On ubereats.com, with the delivery address set to {{address}}, open a {{store}} store that delivers there and find the base menu price of a {{item}} (without adding extras or sides). Do not add anything to the cart. Reply with JSON: {\"product\": string, \"price\": number in US dollars}.",
+  "fixture": {
+    "address": "233 S Wacker Dr, Chicago, IL 60606",
+    "store": "Chipotle",
+    "item": "Chicken Burrito"
+  },
+  "start_url": "https://www.ubereats.com/",
+  "answer_schema": "schemas/product-price.json",
+  "rules": [
+    {
+      "path": "product",
+      "matches": "burrito"
+    },
+    {
+      "path": "price",
+      "range": [
+        3,
+        35
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "price",
+    "better": "lower",
+    "tolerance": 1
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

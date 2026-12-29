@@ -51,7 +51,7 @@ test("a domain's instructions reach the prompt of every trial on it, in both arm
   const intents = loadIntents(benchDir);
   const amc = intents.find(i => i.id === "amc-film-showtimes");
   const prompt = trialPrompt(amc, "abc123");
-  assert.ok(prompt.startsWith("On amctheatres.com, list every showtime of Verity at AMC 34th Street 14"));
+  assert.ok(prompt.startsWith("On amctheatres.com, find the movie with the most showtimes at AMC 34th Street 14"));
   assert.match(prompt, /never press Continue on a showtime's ticket page[\s\S]*\n\nUse the Kernel browser with session id abc123\. It is already open on https:\/\/www\.amctheatres\.com\/\.$/);
   const ipwho = intents.find(i => i.id === "ipwho-country-asn");
   assert.equal(ipwho.instructions, null);

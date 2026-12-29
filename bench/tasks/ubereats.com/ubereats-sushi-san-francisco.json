@@ -1,0 +1,32 @@
+{
+  "id": "ubereats-sushi-san-francisco",
+  "domain": "ubereats.com",
+  "stage": "find",
+  "prompt": "On ubereats.com, with the delivery address set to {{address}}, find three {{cuisine}} restaurants that deliver there and the delivery fee Uber Eats shows for each. Reply with JSON: {\"places\": [{\"name\": string, \"detail\": the delivery fee as shown}]}.",
+  "fixture": {
+    "address": "1 Ferry Building, San Francisco, CA 94111",
+    "cuisine": "sushi"
+  },
+  "start_url": "https://www.ubereats.com/",
+  "answer_schema": "schemas/named-places.json",
+  "rules": [
+    {
+      "path": "places",
+      "count": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "places[].name",
+      "unique": true
+    },
+    {
+      "path": "places[].detail",
+      "matches": "\\$\\s*\\d|free"
+    }
+  ],
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
