@@ -9,8 +9,9 @@
 | list_accounts | List visible portfolio accounts with names, masked numbers and displayed values. |
 | list_activity | Read one page of transaction history with its row range, total count, active filters and expanded row details. |
 | list_positions | Read the selected account’s displayed holdings, quantities, values, gains and cost basis. |
-| login | Submit the prefilled retail login once and leave authenticator entry to the user. |
+| login | Submit the prefilled retail login once, stopping before any verification step. |
 | navigate_to_page | Open sign-in, the portfolio, a listed account or a supported portfolio tab. |
 | open_activity_details | Expand one collapsed History transaction and read its details. |
 | set_activity_filters | Change the displayed History period or transaction filters. |
 | show_more_activity | Advance one page or navigate to a specified History page using the site pager. |
+| submit_verification_code | Enter a fresh authenticator code and schedule one Continue click with device trust off. |

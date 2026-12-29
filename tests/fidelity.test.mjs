@@ -30,13 +30,13 @@ function page(path) {
   const window = {};
   window.top = window;
   const context = {
-    window, document, location, crypto, getComputedStyle: () => ({ visibility: "visible" }),
+    window, document, location, crypto, Event, getComputedStyle: () => ({ visibility: "visible" }),
     setTimeout
   };
   async function run(name, input = {}) {
     const source = readFileSync(new URL(name + ".js", folder), "utf8");
     const [definition] = runInNewContext(source);
-    const defer = name === "login" || name === "navigate_to_page";
+    const defer = ["login", "navigate_to_page", "submit_verification_code"].includes(name);
     const execute = runInNewContext(`(${definition.execute})`, { ...context, setTimeout: defer ? fn => scheduled.push(fn) : setTimeout });
     const result = plain(await execute(input));
     assert.ok(conforms(definition.tool.outputSchema, result), `${name}: ${JSON.stringify(result)}`);
@@ -87,6 +87,90 @@ test("rejection and authenticator screens stop sign-in without leaking or changi
   assert.equal((await run("login", { confirm: true })).status, "error");
   assert.equal((await run("navigate_to_page", { destination: "portfolio" })).status, "error");
   assert.equal(scheduled.length, 0);
+});
+
+function verificationPage() {
+  const p = page("/prgw/digital/signin/retail?test");
+  const form = node();
+  form.action = p.location.href;
+  form.addEventListener = (type, handler) => { form[type] = handler; };
+  const control = (id, type) => p.ui["#dom-" + id] = Object.assign(node(), { type, form });
+  const field = control("totp-security-code-input", "text");
+  const trust = control("trust-device-checkbox", "checkbox");
+  const button = control("totp-code-continue-button", "submit");
+  const events = [];
+  field.value = "";
+  field.focus = () => {};
+  field.dispatchEvent = event => events.push(event.type);
+  trust.checked = false;
+  p.document.modelContext = { getTools: () => [{ name: "submit_verification_code" }] };
+  return { ...p, form, field, trust, button, events };
+}
+
+const sampleCode = "0".repeat(6);
+
+test("authenticator preserves leading zeros, blocks default GET and schedules one click without echoing the code", async () => {
+  const { run, form, field, button, trust, events, scheduled } = verificationPage();
+  assert.match((await run("get_page_context")).next_step, /submit_verification_code/);
+  const result = await run("submit_verification_code", { code: sampleCode });
+  assert.equal(result.status, "submission_scheduled");
+  assert.equal(JSON.stringify(result).includes(sampleCode), false);
+  assert.equal(field.value, sampleCode);
+  assert.deepEqual(events, ["input", "change"]);
+  const submit = new Event("submit", { cancelable: true });
+  form.submit(submit);
+  assert.equal(submit.defaultPrevented, true);
+  assert.equal(button.clicks, 0);
+  assert.equal(scheduled.length, 1);
+  scheduled[0]();
+  assert.equal(button.clicks, 1);
+  assert.equal(trust.clicks, 0);
+  field.value = "";
+  assert.equal((await run("submit_verification_code", { code: sampleCode })).error_kind, "outcome_unknown");
+  assert.match((await run("get_page_context")).next_step, /do not resubmit/);
+  assert.equal(scheduled.length, 1);
+});
+
+test("invalid codes, unrelated routes and unsafe forms do not receive input", async () => {
+  for (const args of [{}, { code: 123 }, { code: "12345" }, { code: "12345a" }, { code: sampleCode, trust: true }]) {
+    const { run, field, scheduled } = verificationPage();
+    assert.equal((await run("submit_verification_code", args)).error_kind, "invalid_input");
+    assert.equal(field.value, "");
+    assert.equal(scheduled.length, 0);
+  }
+  for (const change of [
+    p => { p.location.pathname = "/other"; p.form.action = p.location.href; },
+    p => { p.form.action = "https://example.org/"; },
+    p => { p.button.attrs.formaction = "/other"; },
+    p => { p.trust.checked = true; },
+    p => { p.trust.hidden = true; },
+    p => { p.button.form = node(); },
+    p => { p.field.readOnly = true; },
+    p => { p.field.value = "partial"; }
+  ]) {
+    const p = verificationPage();
+    change(p);
+    const before = p.field.value;
+    assert.doesNotMatch((await p.run("get_page_context")).next_step, /submit_verification_code/);
+    assert.equal((await p.run("submit_verification_code", { code: sampleCode })).status, "error");
+    assert.equal(p.field.value, before);
+    assert.equal(p.scheduled.length, 0);
+  }
+});
+
+test("deferred authenticator click stops if the page, trust setting or input changes", async () => {
+  for (const change of [
+    p => { p.trust.checked = true; },
+    p => { p.field.value = ""; },
+    p => { p.ui["#dom-totp-code-continue-button"] = node(); },
+    p => { p.location.pathname = "/other"; }
+  ]) {
+    const p = verificationPage();
+    await p.run("submit_verification_code", { code: sampleCode });
+    change(p);
+    p.scheduled[0]();
+    assert.equal(p.button.clicks, 0);
+  }
 });
 
 async function accountPage(tab, label) {
