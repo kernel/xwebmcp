@@ -1,0 +1,31 @@
+{
+  "id": "target-crayola-crayons-price",
+  "domain": "target.com",
+  "stage": "inspect",
+  "prompt": "On target.com, look up the product with TCIN {{tcin}} and report its title as the product and its current price in US dollars. Reply with JSON: {\"product\": string, \"price\": number}.",
+  "fixture": {
+    "tcin": "14151826"
+  },
+  "start_url": "https://www.target.com/",
+  "answer_schema": "schemas/product-price.json",
+  "rules": [
+    {
+      "path": "product",
+      "matches": "crayola"
+    },
+    {
+      "path": "price",
+      "range": [
+        0.5,
+        15
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "price",
+    "same": true
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}

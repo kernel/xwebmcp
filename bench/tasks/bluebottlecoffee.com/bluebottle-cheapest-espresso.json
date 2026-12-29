@@ -1,0 +1,32 @@
+{
+  "id": "bluebottle-cheapest-espresso",
+  "domain": "bluebottlecoffee.com",
+  "stage": "compare",
+  "prompt": "On bluebottlecoffee.com, search the coffee shop for \"{{query}}\" coffees and find the cheapest single-bag one-time purchase option available (not a subscription, instant coffee, or multi-bag bundle). Report its name as the product and its one-time price in US dollars. Reply with JSON: {\"product\": string, \"price\": number}.",
+  "fixture": {
+    "query": "espresso"
+  },
+  "start_url": "https://bluebottlecoffee.com/us/eng/shop/coffee",
+  "answer_schema": "schemas/product-price.json",
+  "rules": [
+    {
+      "path": "product",
+      "matches": "espresso"
+    },
+    {
+      "path": "price",
+      "range": [
+        5,
+        100
+      ]
+    }
+  ],
+  "agreement": {
+    "path": "price",
+    "better": "lower",
+    "tolerance": 0.5
+  },
+  "pairs": 5,
+  "trial_timeout_sec": 600,
+  "max_turns": 40
+}
